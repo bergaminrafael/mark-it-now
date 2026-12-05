@@ -44,7 +44,7 @@ const findBar = $('find'), findInput = $('findInput'), replaceInput = $('replace
 const menu = $('menu'), btnMenu = $('btnMenu'), hints = $('hints'), hintsInner = $('hintsInner'), toasts = $('toasts'), backdrop = $('backdrop'), drop = $('drop');
 const tpl = document.createElement('template');
 
-const state = {src:'', saved:'', sel:null, hover:null, editing:null, undo:[], redo:[]};
+const state = {src:'', saved:'', sel:null, lastSel:null, hover:null, editing:null, undo:[], redo:[]};
 // busca: matches = ocorrências no markdown ({s, e, line, el, range}); cur = atual; last = a atual quando a barra fechou
 const find = {open:false, replacing:false, re:null, error:'', src:null, matches:[], capped:false, cur:-1, anchor:0, gen:0, timer:0, dirty:false, pending:0, last:null};
 
@@ -178,7 +178,11 @@ function place(node, el, opts = {}) {
   }
 }
 function select(el, opts = {}) {
+  const prev = state.sel;
   state.sel = el && el.isConnected ? el : null;
+  // ao desselecionar (Esc, clique fora), guarda onde estava: a próxima tecla de navegação volta para lá
+  if (state.sel) state.lastSel = null;
+  else if (prev && prev.isConnected) state.lastSel = {el:prev, line:rangeOf(prev)[0], tag:prev.tagName, depth:pathOf(prev).length - 1};
   if (state.sel) prefetchEditor();
   place(selBar, state.sel, opts); place(tint, state.sel, opts);
   if (state.hover === state.sel) place(hoverBar, null);
@@ -601,6 +605,15 @@ document.addEventListener('pointerdown', e => {
 scroller.addEventListener('scroll', () => app.classList.toggle('scrolled', scroller.scrollTop > 2), {passive:true});
 
 /* ---------------- teclado ---------------- */
+function resumeSel() { // a seleção guardada, se ainda existe e está na tela
+  const m = state.lastSel;
+  state.lastSel = null;
+  if (!m) return null;
+  const el = m.el.isConnected ? m.el : findByLine(m.line, m.tag, m.depth);
+  if (!el) return null;
+  const r = rel(el), vt = scroller.scrollTop - stageY();
+  return r.top < vt + scroller.clientHeight && r.top + r.height > vt ? el : null;
+}
 function move(dir) {
   const sel = state.sel;
   if (!sel || !sel.isConnected) {
@@ -636,6 +649,10 @@ document.addEventListener('keydown', e => {
   if (key === 'F10') { e.preventDefault(); toggleMenu(); return; }
   if (e.target.closest && e.target.closest('.popover, .find, input, textarea')) return;
   const sel = state.sel && state.sel.isConnected ? state.sel : null;
+  if (!sel && /^(Arrow(Up|Down|Left|Right)|[jkhl]|Enter)$/.test(key)) {
+    const r = resumeSel();
+    if (r) { e.preventDefault(); select(r); return; }
+  }
   switch (key) {
     case 'ArrowDown': case 'j': move(1); break;
     case 'ArrowUp': case 'k': move(-1); break;
@@ -950,6 +967,7 @@ function loadDocument(text, name, path) {
   doc.innerHTML = md.render(text);
   for (const n of topBlocks()) n._sig = sigOf(n);
   select(null);
+  state.lastSel = null;
   $('fileName').textContent = name;
   $('filePath').textContent = path;
   updateDirty();

@@ -1,5 +1,7 @@
 # Mark It Now
 
+[![CI](https://github.com/bergaminrafael/mark-it-now/actions/workflows/ci.yml/badge.svg)](https://github.com/bergaminrafael/mark-it-now/actions/workflows/ci.yml)
+
 <img src="assets/icon/mark-it-now.svg" width="96" align="right" alt="">
 
 Leitor de markdown para Linux/GNOME com edição por bloco: o arquivo abre formatado; selecione um
@@ -21,17 +23,22 @@ de build; o mapa dos módulos está no topo de `src/main.js`), markdown-it, high
 DOMPurify e CodeMirror 6 no mini editor. highlight.js e CodeMirror são carregados sob demanda; o CodeMirror
 é empacotado com esbuild a partir de `lib/codemirror-entry.js` (`npm run vendor`, que roda no `npm install`).
 
-## Instalação (Ubuntu/Debian)
+## Instalação (Ubuntu/Debian, amd64)
 
 ```sh
-dev/deb.sh                                     # gera dist/mark-it-now_<versão>_amd64.deb no container
-sudo apt install ./dist/mark-it-now_*_amd64.deb
+curl -fsSL https://raw.githubusercontent.com/bergaminrafael/mark-it-now/main/install.sh | sh
 xdg-mime default mark-it-now.desktop text/markdown   # opcional: abrir .md com o Mark It Now por padrão
 ```
 
+O [`install.sh`](install.sh) baixa o `.deb` da [última release](https://github.com/bergaminrafael/mark-it-now/releases/latest),
+confere o SHA-256 e instala com `apt` (pede a senha do sudo). Rodar de novo atualiza; `… | sh -s -- v0.9.1`
+instala uma versão específica. Também dá para baixar o `.deb` da página de releases e rodar
+`sudo apt install ./mark-it-now_*_amd64.deb`, ou gerar o pacote a partir do código com `dev/deb.sh`
+(sai em `dist/`).
+
 O pacote instala o binário `mark-it-now`, a entrada `mark-it-now.desktop` (aparece em "Abrir com" para
-arquivos markdown) e os ícones no tema `hicolor`. Depende só de `libwebkit2gtk-4.1-0` e `libgtk-3-0`.
-Para remover: `sudo apt remove mark-it-now`.
+arquivos markdown) e os ícones no tema `hicolor`. Depende só de `libwebkit2gtk-4.1-0` e `libgtk-3-0`; é
+compilado no Ubuntu 26.04. Para remover: `sudo apt remove mark-it-now`.
 
 ## Desenvolvimento (tudo dentro de um container; nada é instalado no host)
 
@@ -49,18 +56,39 @@ O container monta só esta pasta (em `/work`), o socket Wayland, a GPU (`/dev/dr
 host (somente leitura). Caches de cargo/npm e a pasta `target` ficam em volumes do Docker
 (`mark-it-now-*`). Arquivos fora desta pasta não são visíveis para o app dentro do container.
 
-### Testes de interface
+### Testes
 
 ```sh
-dev/e2e/run.sh                   # compila (debug) e roda os testes no app de verdade
-E2E_ONLY=links dev/e2e/run.sh    # só os testes cujo nome contém "links"
+dev/check.sh                     # tudo, como o CI: unidade (JS e Rust) e interface — antes de cada commit
+dev/check.sh unit                # só os de unidade do JS (menos de 1 s)
+dev/check.sh rust                # só os do Rust (protocolo doc://: nada sai da raiz do documento)
+dev/check.sh e2e                 # só os de interface
+E2E_ONLY=links dev/e2e/run.sh    # só os testes de interface cujo nome contém "links"
 ```
 
-Rodam no container, sem janela no host: o app (WebKitGTK) abre num display virtual (Xvfb) e é controlado
-pelo `tauri-driver` + `WebKitWebDriver` (WebDriver). Os testes ficam em `dev/e2e/fumaca.mjs`, com um
-cliente WebDriver mínimo em `dev/e2e/webdriver.mjs`; as fixtures em `dev/e2e/fixtures/`. Screenshots e
-logs (compilação, driver, app) vão para `dev/e2e/out/`. Compilam em `target/e2e` no volume, sem disputar
-a pasta de build do `dev/run.sh`.
+- **Unidade (JS)**, em `dev/unit/`, com o `node:test`: as funções puras de `src/js/text.js` (busca,
+  substituição, âncoras), `mdline.js` e o mapa de linhas do `markdown.js`, que liga cada bloco ao trecho do
+  markdown.
+- **Unidade (Rust)**, em `src-tauri/src/document.rs`: o protocolo `doc://` só serve imagens de dentro da
+  raiz, nem por `../`, caminho absoluto, link simbólico ou `%2F`.
+- **Interface**: o app (WebKitGTK) abre num display virtual (Xvfb) no container, sem janela no host, e é
+  controlado pelo `tauri-driver` + `WebKitWebDriver`. Os testes ficam em `dev/e2e/fumaca.mjs`, com um
+  cliente WebDriver mínimo em `dev/e2e/webdriver.mjs`; as fixtures em `dev/e2e/fixtures/`. Screenshots e
+  logs vão para `dev/e2e/out/`. Compilam em `target/e2e` no volume, sem disputar a pasta do `dev/run.sh`.
+
+O [CI](.github/workflows/ci.yml) roda o `dev/check.sh` a cada push e pull request, no mesmo container
+(construído do `dev/Dockerfile`); se algo falha, os screenshots ficam nos artefatos da execução.
+
+### Lançar uma versão
+
+```sh
+dev/versao.sh 1.0.0      # troca a versão no package.json, Cargo.toml e tauri.conf.json, faz o commit e a tag
+git push --follow-tags   # a tag v1.0.0 dispara a release
+```
+
+O [workflow de release](.github/workflows/release.yml) roda os testes, confere se a tag bate com a versão
+do projeto, gera o `.deb` no container e publica a release com o `.deb` e o `SHA256SUMS`, que é o que o
+`install.sh` baixa. `dev/versao.sh` sem argumento mostra a versão atual.
 
 ### Aparência do sistema (portal XDG)
 

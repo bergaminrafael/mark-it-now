@@ -1,0 +1,77 @@
+# Release: a cada tag vX.Y.Z (dev/versao.sh cria), roda os testes, gera o .deb no container do
+# desenvolvimento e publica no GitHub com o SHA256SUMS (que o install.sh usa para conferir o download).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    uses: ./.github/workflows/ci.yml
+
+  deb:
+    needs: testes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write # criar a release
+    env:
+      MARK_IT_NOW_IMG: mark-it-now-ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: A tag bate com a versão do projeto
+        run: |
+          versao=$(dev/versao.sh)
+          [ "v$versao" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, mas o projeto está na versão $versao"; exit 1; }
+
+      - name: Preparar
+        id: prep
+        run: |
+          echo "uid=$(id -u)" >> "$GITHUB_OUTPUT"
+          echo "gid=$(id -g)" >> "$GITHUB_OUTPUT"
+          echo "MARK_IT_NOW_CACHE=$RUNNER_TEMP/cache" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Imagem do container
+        uses: docker/build-push-action@v7
+        with:
+          context: dev
+          load: true
+          tags: mark-it-now-ci
+          build-args: |
+            UID=${{ steps.prep.outputs.uid }}
+            GID=${{ steps.prep.outputs.gid }}
+          cache-from: type=gha,scope=imagem-dev
+
+      - name: Cache de cargo e npm
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ runner.temp }}/cache/cargo
+            ${{ runner.temp }}/cache/npm
+          key: release-${{ hashFiles('src-tauri/Cargo.lock', 'package-lock.json') }}
+          restore-keys: release-
+
+      - name: Gerar o .deb
+        run: |
+          dev/run.sh npm ci --no-audit --no-fund
+          dev/deb.sh
+          cd dist && sha256sum -- *.deb > SHA256SUMS && cat SHA256SUMS
+
+      - name: Publicar a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.deb dist/SHA256SUMS \
+            --verify-tag --title "Mark It Now ${GITHUB_REF_NAME#v}" --generate-notes \
+            --notes "Instalar ou atualizar (Ubuntu/Debian, amd64):
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | sh
+          \`\`\`"

@@ -1,13 +1,15 @@
-# Mark It Now
+# <img src="assets/icon/mark-it-now.svg" width="96" align="center" alt=""> Mark It Now
 
 [![CI](https://github.com/bergaminrafael/mark-it-now/actions/workflows/ci.yml/badge.svg)](https://github.com/bergaminrafael/mark-it-now/actions/workflows/ci.yml)
-
-<img src="assets/icon/mark-it-now.svg" width="96" align="right" alt="">
 
 Leitor de markdown para Linux/GNOME com edição por bloco: o arquivo abre formatado; selecione um
 elemento (mouse ou ↑ ↓), aperte **Enter** para editar o markdown original num mini editor e **Esc**
 para aplicar. **Ctrl+F** localiza e **Ctrl+H** substitui no markdown (texto, palavra inteira ou regex), com as
 ocorrências realçadas no texto formatado.
+
+<img width="1342" height="1063" alt="image" src="https://github.com/user-attachments/assets/1708a5a3-ef62-4fb4-ad6f-b6f4cd6373be" />
+
+### Features
 
 - **Links** (Ctrl+clique): `#seção` rola até o título; outro `.md` abre no próprio app (**Alt+←** volta);
   `http(s)`/`mailto` abrem no navegador; outros arquivos locais são mostrados na pasta, nunca executados.
@@ -18,10 +20,11 @@ ocorrências realçadas no texto formatado.
 - **HTML embutido** é sanitizado (DOMPurify) e a CSP do app bloqueia scripts: abrir um `.md` qualquer não
   executa nada.
 
-Stack: Tauri 2 (Rust) + WebKitGTK; interface em HTML/CSS/JS puro (`src/`, módulos ES em `src/js/`, sem etapa
-de build; o mapa dos módulos está no topo de `src/main.js`), markdown-it, highlight.js,
-DOMPurify e CodeMirror 6 no mini editor. highlight.js e CodeMirror são carregados sob demanda; o CodeMirror
-é empacotado com esbuild a partir de `lib/codemirror-entry.js` (`npm run vendor`, que roda no `npm install`).
+### Stack
+- Tauri 2 (Rust) + WebKitGTK;
+- interface em HTML/CSS/JS puro (`src/`, módulos ES em `src/js/`, sem etapa de build; o mapa dos módulos está no topo de `src/main.js`), markdown-it, highlight.js,
+DOMPurify e CodeMirror 6 no mini editor.
+- highlight.js e CodeMirror são carregados sob demanda; o CodeMirror é empacotado com esbuild a partir de `lib/codemirror-entry.js` (`npm run vendor`, que roda no `npm install`).
 
 ## Instalação (Ubuntu/Debian, amd64)
 

@@ -36,6 +36,8 @@ No container, o acesso ao D-Bus da sessão passa por um `xdg-dbus-proxy` (o mesm
 num container auxiliar, `leitor-md-dbus`, que só deixa passar a leitura de configurações do portal: o
 chaveiro, as notificações e o resto da sessão ficam invisíveis. Só esse container auxiliar roda sem o
 perfil AppArmor do Docker, porque a sessão D-Bus do Ubuntu recusa processos com esse perfil.
+Pelo mesmo motivo o dconf fica de fora, e o container usa `GSETTINGS_BACKEND=memory`: o seletor de
+arquivos do GTK não guarda tamanho e ordenação entre execuções, mas também não escreve no dconf do host.
 
 - `LEITOR_PORTAL=0 dev/run.sh …` — roda sem acesso ao portal (aparência padrão)
 - `LEITOR_DEBUG=1` — o app imprime a aparência lida do sistema

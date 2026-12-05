@@ -49,5 +49,9 @@ if [ "${LEITOR_PORTAL:-1}" = 1 ] && [ -S "${XDG_RUNTIME_DIR:-}/bus" ]; then
   fi
   args+=(-v leitor-md-dbus:/run/dbus-proxy -e DBUS_SESSION_BUS_ADDRESS=unix:path=/run/dbus-proxy/bus)
 fi
+# GSettings em memória: o seletor de arquivos do GTK grava preferências (tamanho, ordenação) pelo dconf,
+# que o proxy não deixa passar de propósito (seria escrever nas configurações do host). Sem isso, cada
+# gravação vira um aviso "failed to commit changes to dconf". Fora do container o app usa o dconf normal.
+args+=(-e GSETTINGS_BACKEND=memory)
 
 exec docker run "${args[@]}" "$IMG" "${@:-bash}"

@@ -1,0 +1,25 @@
+{
+  "name": "leitor-md",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "vendor": "mkdir -p src/vendor && cp node_modules/markdown-it/dist/markdown-it.min.js node_modules/@highlightjs/cdn-assets/highlight.min.js src/vendor/ && esbuild lib/codemirror-entry.js --bundle --format=iife --global-name=CM --minify --legal-comments=none --outfile=src/vendor/codemirror.js --log-level=warning",
+    "postinstall": "npm run vendor"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "@tauri-apps/cli": "^2",
+    "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "@highlightjs/cdn-assets": "11.11.1",
+    "markdown-it": "14.1.0"
+  }
+}

@@ -1,0 +1,953 @@
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const root = document.documentElement;
+const TAURI = window.__TAURI__;
+if (TAURI || location.protocol === 'file:' || location.hash === '#app') root.classList.add('standalone');
+if (TAURI) root.classList.add('tauri');
+
+const EASE_OUT = 'cubic-bezier(.16,1,.3,1)';
+const EASE_IN = 'cubic-bezier(.4,0,1,1)';
+const mqReduce = matchMedia('(prefers-reduced-motion: reduce)');
+const mqDark = matchMedia('(prefers-color-scheme: dark)');
+const ACCENTS = {blue:'#3584e4',teal:'#2190a4',green:'#3a944a',yellow:'#c88800',orange:'#ed5b00',red:'#e62d42',pink:'#d56199',purple:'#9141ac',slate:'#6f8396'};
+const ACCENT_NAMES = {blue:'Azul',teal:'Verde-azulado',green:'Verde',yellow:'Amarelo',orange:'Laranja',red:'Vermelho',pink:'Rosa',purple:'Roxo',slate:'Ardósia'};
+const DOC_THEMES = [['adwaita','Adwaita'],['livro','Livro (serifa)'],['grafite','Grafite (compacto)']];
+const TOGGLES = [
+  ['floating','Editor flutuante','Desligado: abre no fluxo e empurra o texto'],
+  ['live','Prévia ao vivo','Atualiza o bloco enquanto você digita'],
+  ['dim','Esmaecer o resto','Destaca o bloco em edição'],
+  ['slow','Câmera lenta (×5)','Para inspecionar as animações'],
+];
+const TRANSPARENT = new Set(['THEAD','TBODY']);
+const CHECK_SVG = '<svg class="check" viewBox="0 0 16 16"><path d="M6.2 11.6 2.6 8l1.1-1.1 2.5 2.5 6.1-6.1 1.1 1.1z"/></svg>';
+
+const prefs = (() => {
+  const d = {scheme:'system',accent:'blue',doc:'adwaita',floating:true,live:true,dim:true,slow:false};
+  try { return {...d, ...JSON.parse(localStorage.getItem('mdproto.prefs') || '{}')}; } catch { return d; }
+})();
+const savePrefs = () => { try { localStorage.setItem('mdproto.prefs', JSON.stringify(prefs)); } catch {} };
+const speed = () => mqReduce.matches ? 0 : (prefs.slow ? 5 : 1);
+const D = ms => ms * speed();
+const syncSpeed = () => root.style.setProperty('--s', String(speed() || 0.001));
+
+const app = $('app'), scroller = $('scroller'), stage = $('stage'), doc = $('doc'), under = $('under'), ghosts = $('ghosts');
+const selBar = $('selBar'), hoverBar = $('hoverBar'), tint = $('tint');
+const editor = $('editor'), edScroll = $('edScroll'), edCm = $('edCm'), edCtxTop = $('edCtxTop'), edCtxBot = $('edCtxBot'), edInfo = $('edInfo');
+const alertBox = $('alert');
+const menu = $('menu'), btnMenu = $('btnMenu'), hints = $('hints'), hintsInner = $('hintsInner'), toasts = $('toasts'), backdrop = $('backdrop'), drop = $('drop');
+const tpl = document.createElement('template');
+
+const state = {src:'', saved:'', sel:null, hover:null, editing:null, undo:[], redo:[]};
+
+/* ---------------- markdown com mapa de linhas ---------------- */
+if (!window.markdownit) {
+  doc.innerHTML = '<div class="fail"><b>Não consegui carregar o markdown-it.</b><br>O protótipo precisa de internet para buscar a biblioteca no CDN.</div>';
+  return;
+}
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const md = window.markdownit({
+  html:true, linkify:true, typographer:true,
+  highlight(str, lang) {
+    if (window.hljs && lang && hljs.getLanguage(lang)) { try { return hljs.highlight(str, {language:lang, ignoreIllegals:true}).value; } catch {} }
+    return '';
+  }
+});
+md.core.ruler.push('source_map', st => {
+  const t = st.tokens;
+  for (let i = 0; i < t.length; i++) {
+    const tok = t[i];
+    if (tok.map && tok.nesting >= 0 && tok.type !== 'inline') tok.attrSet('data-l', tok.map[0] + ':' + tok.map[1]);
+    if (tok.type === 'inline' && t[i-1] && t[i-1].type === 'paragraph_open' && t[i-2] && t[i-2].type === 'list_item_open') {
+      const m = /^\[([ xX])\]\s+/.exec(tok.content);
+      const first = tok.children && tok.children[0];
+      if (m && first && first.type === 'text' && first.content.startsWith(m[0].slice(0,3))) {
+        first.content = first.content.slice(Math.min(first.content.length, m[0].length));
+        const cb = new st.Token('html_inline', '', 0);
+        const done = m[1] !== ' ';
+        cb.content = `<span class="task${done ? ' done' : ''}" role="checkbox" aria-checked="${done}"></span>`;
+        tok.children.unshift(cb);
+        t[i-2].attrJoin('class', 'task-item');
+      }
+    }
+  }
+});
+const fenceDefault = md.renderer.rules.fence;
+md.renderer.rules.fence = (tokens, idx, opts, env, slf) => {
+  const tok = tokens[idx], l = tok.attrGet('data-l');
+  tok.attrs = (tok.attrs || []).filter(a => a[0] !== 'data-l');
+  const lang = (tok.info || '').trim().split(/\s+/)[0];
+  return fenceDefault(tokens, idx, opts, env, slf).replace('<pre', `<pre data-l="${l}"${lang ? ` data-lang="${esc(lang)}"` : ''}`);
+};
+md.renderer.rules.html_block = (tokens, idx) => `<div class="raw" data-l="${tokens[idx].attrGet('data-l')}">${tokens[idx].content}</div>`;
+
+const sigOf = n => n.outerHTML.replace(/ data-l="\d+:\d+"/g, '');
+const rangeOf = el => el.dataset.l.split(':').map(Number);
+const topBlocks = () => [...doc.children].filter(n => n.hasAttribute('data-l'));
+const topOf = el => { while (el && el.parentElement !== doc) el = el.parentElement; return el; };
+function dataParent(n) {
+  for (let p = n.parentElement; p && p !== doc; p = p.parentElement)
+    if (p.hasAttribute('data-l') && !TRANSPARENT.has(p.tagName)) return p;
+  return null;
+}
+function isSelectable(n) {
+  if (!n || n.nodeType !== 1 || !n.hasAttribute('data-l') || TRANSPARENT.has(n.tagName) || !doc.contains(n)) return false;
+  if (n.parentElement === doc) return true;
+  const p = dataParent(n);
+  return !p || p.dataset.l !== n.dataset.l || n.tagName === 'LI';
+}
+function parentSelectable(el) {
+  for (let p = dataParent(el); p; p = dataParent(p)) if (isSelectable(p)) return p;
+  return null;
+}
+function childrenOf(el) {
+  const out = [];
+  const walk = n => { for (const c of n.children) { if (isSelectable(c)) out.push(c); else walk(c); } };
+  walk(el);
+  return out;
+}
+const siblingsOf = el => { const p = parentSelectable(el); return p ? childrenOf(p) : topBlocks(); };
+function pathOf(t) {
+  const chain = [];
+  for (let n = t; n && n !== doc; n = n.parentElement) if (isSelectable(n)) chain.unshift(n);
+  return doc.contains(t) ? chain : [];
+}
+function findByLine(s, tag, depth) {
+  const cands = [...doc.querySelectorAll(`[data-l^="${s}:"]`)].filter(isSelectable);
+  if (cands.length) {
+    const same = cands.filter(c => c.tagName === tag), pool = same.length ? same : cands;
+    let best = pool[0], bd = Infinity;
+    for (const c of pool) { const d = Math.abs(pathOf(c).length - 1 - (depth || 0)); if (d < bd) { bd = d; best = c; } }
+    return best;
+  }
+  for (const b of topBlocks()) { const [a, z] = rangeOf(b); if (s >= a && s < z) return b; }
+  return null;
+}
+
+/* ---------------- geometria ---------------- */
+function rel(el) { // posição de layout relativa ao stage (ignora transforms das animações)
+  let top = 0, left = 0, n = el;
+  while (n && n !== stage) { top += n.offsetTop; left += n.offsetLeft; n = n.offsetParent; }
+  return {top, left, width: el.offsetWidth, height: el.offsetHeight};
+}
+const stageY = () => stage.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+let scrollAnim = 0;
+function scrollToY(y) {
+  y = Math.max(0, Math.min(y, scroller.scrollHeight - scroller.clientHeight));
+  const from = scroller.scrollTop;
+  cancelAnimationFrame(scrollAnim); scrollAnim = 0;
+  if (Math.abs(y - from) < 1) return;
+  const dur = D(340);
+  if (!dur) { scroller.scrollTop = y; return; }
+  const t0 = performance.now();
+  const step = now => {
+    const t = Math.min(1, (now - t0) / dur), k = 1 - Math.pow(1 - t, 4);
+    scroller.scrollTop = from + (y - from) * k;
+    scrollAnim = t < 1 ? requestAnimationFrame(step) : 0;
+  };
+  scrollAnim = requestAnimationFrame(step);
+}
+scroller.addEventListener('wheel', () => { cancelAnimationFrame(scrollAnim); scrollAnim = 0; }, {passive:true});
+function ensureVisible(top, bottom, margin = 56) {
+  const sy = stageY(), vt = scroller.scrollTop, vh = scroller.clientHeight, a = sy + top, b = sy + bottom;
+  if (b - a + 2 * margin > vh) { if (a - margin < vt || a > vt + vh - margin) scrollToY(a - margin); }
+  else if (a - margin < vt) scrollToY(a - margin);
+  else if (b + margin > vt + vh) scrollToY(b + margin - vh);
+}
+
+/* ---------------- barra de seleção, realce ---------------- */
+function place(node, el, opts = {}) {
+  if (!el || !el.isConnected) { node.classList.remove('on'); return; }
+  let {top, height} = rel(el);
+  if (height < 18) { top -= (18 - height) / 2; height = 18; }
+  const appearing = !node.classList.contains('on');
+  if (appearing || opts.snap) node.classList.add('snap');
+  node.style.top = top + 'px'; node.style.height = height + 'px';
+  if (appearing || opts.snap) { node.offsetWidth; node.classList.remove('snap'); }
+  if (appearing) {
+    node.classList.add('on');
+    if (node === selBar && D(1)) node.animate([{transform:'scaleY(.2)', opacity:0}, {transform:'none', opacity:1}], {duration:D(320), easing:EASE_OUT});
+  }
+}
+function select(el, opts = {}) {
+  state.sel = el && el.isConnected ? el : null;
+  if (state.sel) prefetchEditor();
+  place(selBar, state.sel, opts); place(tint, state.sel, opts);
+  if (state.hover === state.sel) place(hoverBar, null);
+  if (state.sel && opts.scroll !== false) { const r = rel(state.sel); ensureVisible(r.top, r.top + r.height); }
+  updateHints();
+}
+function bump(dir) {
+  const [x, y] = {down:[0,5], up:[0,-5], right:[5,0], left:[-5,0]}[dir];
+  if (!D(1) || !state.sel) return;
+  for (const n of [selBar, tint]) n.animate([{transform:'none'}, {transform:`translate(${x}px,${y}px)`}, {transform:'none'}], {duration:D(260), easing:'ease-out'});
+}
+function candidate(t) {
+  const path = pathOf(t);
+  if (!path.length) return null;
+  const sel = state.sel;
+  if (sel && sel.isConnected) {
+    const i = path.indexOf(sel);
+    if (i >= 0) return path[i + 1] || sel;
+    const sp = pathOf(sel);
+    if (path[0] === sp[0]) return path[Math.min(sp.length - 1, path.length - 1)];
+  }
+  return path[0];
+}
+
+/* ---------------- aplicar fonte com diff + FLIP ---------------- */
+function copyLines(o, n) {
+  o.setAttribute('data-l', n.getAttribute('data-l'));
+  const a = o.querySelectorAll('[data-l]'), b = n.querySelectorAll('[data-l]');
+  for (let i = 0; i < a.length && i < b.length; i++) a[i].setAttribute('data-l', b[i].getAttribute('data-l'));
+}
+function ghost(n) {
+  const r = rel(n), g = n.cloneNode(true);
+  g.classList.remove('focus');
+  g.style.cssText = `position:absolute;left:${r.left}px;top:${r.top}px;width:${r.width}px;margin:0;pointer-events:none`;
+  ghosts.appendChild(g);
+  const a = g.animate([{opacity:getComputedStyle(n).opacity}, {opacity:0}], {duration:D(200), easing:EASE_IN, fill:'forwards'});
+  a.finished.then(() => g.remove(), () => g.remove());
+}
+/* Bibliotecas sob demanda: só ocupam memória quando são usadas. */
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error(src));
+    document.head.appendChild(s);
+  });
+}
+let hljsPromise = null;
+function ensureHljs(src) { // highlight.js só se o documento tiver bloco de código com linguagem
+  if (window.hljs || hljsPromise || !/^\s*(`{3,}|~{3,})\s*[\w+#-]/m.test(src)) return;
+  hljsPromise = loadScript('vendor/highlight.min.js').then(() => {
+    if (state.editing) state.rehighlight = true; else rerender();
+  }, () => {});
+}
+function rerender() { // renderiza de novo a mesma fonte; o diff troca só os blocos que mudaram
+  const sel = state.sel, line = sel && sel.isConnected ? rangeOf(sel)[0] : null, tag = sel && sel.tagName;
+  applySource(state.src);
+  if (sel && !sel.isConnected) select(line == null ? null : findByLine(line, tag), {scroll:false});
+}
+function applySource(src, opts = {}) {
+  ensureHljs(src);
+  const old = topBlocks(), before = new Map();
+  for (const b of old) before.set(b, b.getBoundingClientRect().top);
+  tpl.innerHTML = md.render(src);
+  const neu = [...tpl.content.children];
+  for (const n of neu) n._sig = sigOf(n);
+  const min = Math.min(old.length, neu.length);
+  let p = 0; while (p < min && old[p]._sig === neu[p]._sig) p++;
+  let q = 0; while (q < min - p && old[old.length-1-q]._sig === neu[neu.length-1-q]._sig) q++;
+  const removed = old.slice(p, old.length - q), added = neu.slice(p, neu.length - q);
+  const fade = opts.crossfade && D(1);
+  if (fade) removed.forEach(ghost);
+  const anchor = q ? old[old.length - q] : null;
+  for (const n of added) doc.insertBefore(n, anchor);
+  for (const n of removed) { n.getAnimations().forEach(a => a.cancel()); n.remove(); }
+  for (let i = 0; i < p; i++) copyLines(old[i], neu[i]);
+  for (let i = 0; i < q; i++) copyLines(old[old.length-1-i], neu[neu.length-1-i]);
+  state.src = src;
+  if (opts.afterSwap) opts.afterSwap();
+  const vt = scroller.getBoundingClientRect().top, vh = scroller.clientHeight;
+  for (const b of [...old.slice(0, p), ...old.slice(old.length - q)]) {
+    const was = before.get(b);
+    b.getAnimations().forEach(a => a.cancel());
+    const now = b.getBoundingClientRect().top, dy = was - now;
+    if (Math.abs(dy) < .5 || !D(1)) continue;
+    if (Math.max(was, now) < vt - 300 || Math.min(was, now) > vt + vh + 300) continue;
+    b.animate([{transform:`translateY(${dy}px)`}, {transform:'none'}], {duration:D(340), easing:EASE_OUT});
+  }
+  if (fade) for (const n of added)
+    n.animate([{opacity:0, transform:'translateY(4px)'}, {opacity:1, transform:'none'}], {duration:D(280), delay:D(60), easing:EASE_OUT, fill:'backwards'});
+  return {added, removed};
+}
+function flash(nodes, delay = 0) {
+  if (!D(1)) return;
+  for (const n of nodes) {
+    if (!n.isConnected) continue;
+    const r = rel(n), f = document.createElement('div');
+    f.className = 'flash';
+    f.style.top = (r.top - 5) + 'px'; f.style.height = (r.height + 10) + 'px';
+    under.appendChild(f);
+    f.animate([{opacity:0}, {opacity:1, offset:.18}, {opacity:0}], {duration:D(1100), delay:D(delay), easing:'ease-out'})
+      .finished.then(() => f.remove(), () => f.remove());
+  }
+}
+function commitSource(src, opts = {}) {
+  if (src === state.src) return null;
+  state.undo.push(state.src); state.redo.length = 0;
+  const res = applySource(src, opts);
+  updateDirty();
+  return res;
+}
+function historyStep(from, to) {
+  if (!from.length) { bump('up'); toast(from === state.undo ? 'Nada para desfazer' : 'Nada para refazer'); return; }
+  const line = state.sel && state.sel.isConnected ? rangeOf(state.sel)[0] : 0;
+  to.push(state.src);
+  const res = applySource(from.pop(), {crossfade:true});
+  const target = res.added[0] || findByLine(line);
+  select(target);
+  flash(res.added, 60);
+  updateDirty();
+}
+
+/* ---------------- mini editor ---------------- */
+const mk = t => `<span class="t-mk">${esc(t)}</span>`;
+function hlInline(s) {
+  const re = /(`+)(.+?)\1|(\*\*|__)(?=\S)(.+?)\3|(?<![\w*])(\*|_)(?=\S)(.+?)\5(?![\w*])|~~(.+?)~~|(!?\[)([^\]]*)\]\(([^)\s]*)\)|(<\/?[a-zA-Z][^>]*>)|(https?:\/\/[^\s<>()]+)/g;
+  let out = '', last = 0, m;
+  while ((m = re.exec(s))) {
+    out += esc(s.slice(last, m.index));
+    if (m[1]) out += `<span class="t-code">${esc(m[0])}</span>`;
+    else if (m[3]) out += mk(m[3]) + `<span class="t-strong">${hlInline(m[4])}</span>` + mk(m[3]);
+    else if (m[5]) out += mk(m[5]) + `<span class="t-em">${hlInline(m[6])}</span>` + mk(m[5]);
+    else if (m[7] !== undefined) out += mk('~~') + `<span class="t-del">${hlInline(m[7])}</span>` + mk('~~');
+    else if (m[8]) out += mk(m[8]) + `<span class="t-link">${hlInline(m[9])}</span>` + mk('](') + `<span class="t-url">${esc(m[10])}</span>` + mk(')');
+    else if (m[11]) out += `<span class="t-tag">${esc(m[11])}</span>`;
+    else out += `<span class="t-url">${esc(m[0])}</span>`;
+    last = re.lastIndex;
+  }
+  return out + esc(s.slice(last));
+}
+function hlLine(line, st) {
+  let m;
+  if (st.fence) {
+    if (/^\s*(`{3,}|~{3,})\s*$/.test(line)) { st.fence = false; return mk(line); }
+    return `<span class="t-codeblock">${esc(line)}</span>`;
+  }
+  if ((m = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line))) { st.fence = true; return esc(m[1]) + mk(m[2]) + `<span class="t-lang">${esc(m[3])}</span>`; }
+  if ((m = /^(#{1,6})(\s.*)?$/.exec(line))) return mk(m[1]) + `<span class="t-h">${hlInline(m[2] || '')}</span>`;
+  if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) return mk(line);
+  if ((m = /^(\s*>+ ?)(.*)$/.exec(line))) return mk(m[1]) + `<span class="t-quote">${hlInline(m[2])}</span>`;
+  if (/^\s*\|/.test(line)) {
+    if (/^\s*\|?[\s:|-]+\|?\s*$/.test(line) && line.includes('-')) return mk(line);
+    return line.split('|').map(hlInline).join(mk('|'));
+  }
+  if ((m = /^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX]\](?=\s))?(.*)$/.exec(line)))
+    return esc(m[1]) + mk(m[2]) + esc(m[3]) + (m[4] ? `<span class="t-task">${esc(m[4])}</span>` : '') + hlInline(m[5]);
+  return hlInline(line);
+}
+const row = (n, html, cls = '') => `<div class="ed-row ${cls}"><span class="ln">${n}</span><span class="tx">${html || '​'}</span></div>`;
+/* CodeMirror 6: carregado na primeira seleção (pré-busca) ou no primeiro Enter. */
+let view = null, cmPromise = null, cmLook = null;
+const idle = window.requestIdleCallback ? f => requestIdleCallback(f, {timeout:1500}) : f => setTimeout(f, 300);
+const loadEditor = () => cmPromise || (cmPromise = loadScript('vendor/codemirror.js').then(() => window.CM, err => { cmPromise = null; throw err; }));
+function prefetchEditor() { if (!cmPromise) idle(() => loadEditor().catch(() => {})); }
+function cmAppearance() { // tema e cores de sintaxe, ligados às variáveis CSS do app (seguem tema e cor de destaque)
+  if (cmLook) return cmLook;
+  const {EditorView, HighlightStyle, syntaxHighlighting, tags:t} = window.CM;
+  cmLook = [
+    EditorView.theme({
+      '&': {backgroundColor:'transparent', color:'var(--fg)', fontSize:'inherit'},
+      '&.cm-focused': {outline:'none'},
+      '.cm-scroller': {fontFamily:'var(--mono)', lineHeight:'1.62', overflow:'visible'},
+      '.cm-content': {padding:'0', caretColor:'var(--accent-text)'},
+      '.cm-line': {padding:'0 18px 0 0'},
+      '.cm-gutters': {backgroundColor:'transparent', border:'none', color:'var(--dim)'},
+      '.cm-lineNumbers .cm-gutterElement': {minWidth:'52px', boxSizing:'border-box', padding:'0 14px 0 0', fontSize:'.92em', fontVariantNumeric:'tabular-nums', opacity:'.55'},
+      '.cm-activeLine, .cm-activeLineGutter': {backgroundColor:'var(--ed-line)'},
+      '.cm-lineNumbers .cm-activeLineGutter': {color:'var(--accent-text)', opacity:'1'},
+      '.cm-cursor, .cm-dropCursor': {borderLeft:'2px solid var(--accent-text)'},
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground':
+        {backgroundColor:'color-mix(in srgb, var(--accent) 28%, transparent)'},
+    }),
+    syntaxHighlighting(HighlightStyle.define([
+      {tag:[t.heading, t.heading1, t.heading2, t.heading3, t.heading4, t.heading5, t.heading6], color:'var(--accent-text)', fontWeight:'700'},
+      {tag:t.strong, fontWeight:'700'},
+      {tag:t.emphasis, fontStyle:'italic'},
+      {tag:t.strikethrough, textDecoration:'line-through', color:'var(--dim)'},
+      {tag:t.link, color:'var(--accent-text)'},
+      {tag:t.url, color:'var(--sx-url)'},
+      {tag:t.monospace, color:'var(--sx-code)'},
+      {tag:[t.processingInstruction, t.contentSeparator, t.labelName], color:'var(--sx-mk)'},
+      {tag:t.quote, color:'var(--dim)'},
+      {tag:t.atom, color:'var(--sx-str)'},
+      {tag:[t.tagName, t.angleBracket, t.attributeName], color:'var(--sx-kw)'},
+      {tag:t.attributeValue, color:'var(--sx-str)'},
+    ])),
+  ];
+  return cmLook;
+}
+function cmExtensions(ed) {
+  const C = window.CM, apply = () => { closeEditor(); return true; };
+  return [
+    C.lineNumbers({formatNumber: n => String(n + ed.s)}), // numeração real do arquivo
+    C.highlightActiveLineGutter(), C.highlightActiveLine(), C.drawSelection(), C.history(),
+    C.EditorView.lineWrapping,
+    C.markdown({base:C.markdownLanguage}), // GFM; Enter continua listas e citações
+    cmAppearance(),
+    C.Prec.highest(C.keymap.of([{key:'Escape', run:apply}, {key:'Mod-Enter', run:apply}])),
+    C.keymap.of([...C.defaultKeymap, ...C.historyKeymap, C.indentWithTab]),
+    C.EditorView.contentAttributes.of({spellcheck:'false', autocapitalize:'off', autocorrect:'off'}),
+    C.EditorView.updateListener.of(u => { if (u.docChanged) onEditorChange(); }),
+  ];
+}
+const editorText = () => view ? view.state.doc.toString() : '';
+function renderContext() {
+  const ed = state.editing, n = view.state.doc.lines;
+  let top = '';
+  for (let i = Math.max(0, ed.s - 2); i < ed.s; i++) top += row(i + 1, hlLine(ed.base[i], {fence:false}));
+  let bot = '';
+  for (let k = 0; k < 2 && ed.e + k < ed.base.length; k++) bot += row(ed.s + n + k + 1, hlLine(ed.base[ed.e + k], {fence:false}));
+  edCtxTop.innerHTML = top; edCtxBot.innerHTML = bot;
+  edInfo.textContent = n > 1 ? `linhas ${ed.s + 1}–${ed.s + n} · Markdown` : `linha ${ed.s + 1} · Markdown`;
+}
+function onEditorChange() {
+  const ed = state.editing;
+  if (!ed) return;
+  renderContext();
+  positionEditor();
+  if (prefs.live) { clearTimeout(ed.timer); ed.timer = setTimeout(liveApply, 70); }
+}
+const composeSrc = ed => [...ed.base.slice(0, ed.s), editorText(), ...ed.base.slice(ed.e)].join('\n');
+function markFocus() {
+  for (const n of doc.querySelectorAll(':scope > .focus')) n.classList.remove('focus');
+  const ed = state.editing;
+  if (ed && ed.el && ed.el.isConnected) topOf(ed.el).classList.add('focus');
+}
+function placeSpacer(ed) {
+  if (!ed.spacer || !ed.el || !ed.el.isConnected) return;
+  const t = topOf(ed.el);
+  if (t.nextSibling !== ed.spacer) doc.insertBefore(ed.spacer, t.nextSibling);
+}
+function positionEditor(snap) {
+  const ed = state.editing;
+  if (!ed) return;
+  const h = editor.offsetHeight;
+  let top;
+  if (ed.spacer) top = rel(ed.spacer).top + 10;
+  else {
+    const a = ed.el && ed.el.isConnected ? rel(ed.el) : ed.lastRect;
+    if (!a) return;
+    ed.lastRect = a;
+    top = ed.place === 'below' ? a.top + a.height + 12 : a.top - 12 - h;
+  }
+  if (snap) editor.classList.add('snap');
+  editor.style.top = Math.round(top) + 'px';
+  if (snap) { editor.offsetWidth; editor.classList.remove('snap'); }
+}
+const ro = new ResizeObserver(() => {
+  const ed = state.editing;
+  if (!ed) return;
+  positionEditor();
+  if (ed.spacer && !ed.spacerAnim) ed.spacer.style.height = (editor.offsetHeight + 20) + 'px';
+});
+function openEditor(el) {
+  if (!el || state.editing) return;
+  if (!window.CM) {
+    loadEditor().then(() => { if (!state.editing && el.isConnected) openEditor(el); }, () => toast('Não consegui carregar o editor'));
+    return;
+  }
+  const C = window.CM;
+  getSelection().removeAllRanges();
+  closeMenu();
+  editor.getAnimations().forEach(a => a.cancel());
+  const [s, e] = rangeOf(el);
+  const base = state.src.split('\n');
+  const ed = state.editing = {el, s, e, base, tag:el.tagName, depth:pathOf(el).length - 1, place:'below', before:state.src, changed:new Set(), timer:0};
+  const text = base.slice(s, e).join('\n');
+  edScroll.style.maxHeight = Math.round(scroller.clientHeight * 0.6) + 'px';
+  editor.hidden = false;
+  if (!view) view = new C.EditorView({parent:edCm});
+  view.setState(C.EditorState.create({doc:text, selection:C.EditorSelection.cursor(text.length), extensions:cmExtensions(ed)}));
+  renderContext();
+  const h = editor.offsetHeight;
+  if (!prefs.floating) {
+    ed.spacer = document.createElement('div');
+    ed.spacer.className = 'spacer';
+    ed.spacer.style.height = '0px';
+    placeSpacer(ed);
+  } else {
+    const r = rel(el), top = stageY() + r.top - scroller.scrollTop, bottom = top + r.height;
+    const below = scroller.clientHeight - bottom, above = top, need = h + 28;
+    ed.place = below >= need ? 'below' : above >= need ? 'above' : (below >= above ? 'below' : 'above');
+  }
+  editor.dataset.place = ed.place;
+  editor.style.transformOrigin = ed.place === 'below' ? '50% 0' : '50% 100%';
+  positionEditor(true);
+  if (D(1)) {
+    const fromClip = ed.place === 'below' ? 'inset(0 0 100% 0 round 12px)' : 'inset(100% 0 0 0 round 12px)';
+    editor.animate([
+      {opacity:0, transform:`translateY(${ed.place === 'below' ? -8 : 8}px) scale(.985)`, clipPath:fromClip},
+      {opacity:1, transform:'none', clipPath:'inset(0 0 0 0 round 12px)'}
+    ], {duration:D(320), easing:EASE_OUT});
+    if (ed.spacer) {
+      ed.spacerAnim = true;
+      ed.spacer.animate([{height:'0px'}, {height:(h + 20) + 'px'}], {duration:D(320), easing:EASE_OUT})
+        .finished.then(() => { ed.spacerAnim = false; }, () => {});
+    }
+  }
+  if (ed.spacer) ed.spacer.style.height = (h + 20) + 'px';
+  if (prefs.dim) doc.classList.add('dimming');
+  markFocus();
+  state.hover = null; place(hoverBar, null);
+  view.focus();
+  edScroll.scrollTop = edScroll.scrollHeight; // cursor no fim do bloco
+  ro.observe(editor);
+  const r = rel(el), et = parseFloat(editor.style.top);
+  const top = Math.min(r.top, et), bottom = Math.max(r.top + r.height, et + h);
+  if (bottom - top + 112 > scroller.clientHeight) ensureVisible(et, et + h, 24);
+  else ensureVisible(top, bottom, 40);
+  updateHints();
+}
+function liveApply() {
+  const ed = state.editing;
+  if (!ed) return;
+  const src = composeSrc(ed);
+  if (src === state.src) return;
+  const res = applySource(src, {afterSwap: () => { ed.el = findByLine(ed.s, ed.tag, ed.depth); placeSpacer(ed); markFocus(); }});
+  res.removed.forEach(n => ed.changed.delete(n));
+  res.added.forEach(n => ed.changed.add(n));
+  positionEditor();
+  if (ed.el) select(ed.el, {scroll:false}); else { place(selBar, null); place(tint, null); }
+}
+function closeEditor() {
+  const ed = state.editing;
+  if (!ed) return;
+  clearTimeout(ed.timer);
+  const src = composeSrc(ed);
+  if (src !== state.src) {
+    const res = applySource(src, {crossfade:true, afterSwap: () => { ed.el = findByLine(ed.s, ed.tag, ed.depth); placeSpacer(ed); }});
+    res.removed.forEach(n => ed.changed.delete(n));
+    res.added.forEach(n => ed.changed.add(n));
+  }
+  state.editing = null;
+  ro.unobserve(editor);
+  if (src !== ed.before) { state.undo.push(ed.before); state.redo.length = 0; }
+  doc.classList.remove('dimming');
+  markFocus();
+  if (D(1)) {
+    editor.animate([{opacity:1, transform:'none'}, {opacity:0, transform:`translateY(${ed.place === 'below' ? -6 : 6}px) scale(.985)`}],
+      {duration:D(180), easing:EASE_IN, fill:'forwards'})
+      .finished.then(a => { if (!state.editing) editor.hidden = true; a.cancel(); }, () => {});
+  } else editor.hidden = true;
+  if (ed.spacer) {
+    const sp = ed.spacer;
+    if (D(1)) sp.animate([{height:sp.offsetHeight + 'px'}, {height:'0px'}], {duration:D(300), easing:EASE_OUT, fill:'forwards'})
+      .finished.then(() => sp.remove(), () => sp.remove());
+    else sp.remove();
+  }
+  view.contentDOM.blur();
+  scroller.focus({preventScroll:true});
+  select(ed.el && ed.el.isConnected ? ed.el : findByLine(ed.s, ed.tag, ed.depth), {scroll:false});
+  if (src !== ed.before) flash([...ed.changed], 90);
+  if (state.rehighlight) { state.rehighlight = false; setTimeout(() => { if (!state.editing) rerender(); }, D(400)); }
+  updateDirty();
+  updateHints();
+}
+
+/* ---------------- tarefas ---------------- */
+function toggleTask(li) {
+  const [s] = rangeOf(li);
+  const lines = state.src.split('\n');
+  lines[s] = lines[s].replace(/\[( |x|X)\]/, m => m === '[ ]' ? '[x]' : '[ ]');
+  commitSource(lines.join('\n'));
+  const n = findByLine(s, 'LI', 0);
+  if (n) {
+    select(n, {scroll:false});
+    const box = n.querySelector(':scope > .task, :scope > p > .task');
+    if (box && D(1)) box.classList.add('pop');
+  }
+}
+
+/* ---------------- mouse ---------------- */
+let hoverRaf = 0;
+doc.addEventListener('pointermove', e => {
+  if (state.editing || hoverRaf) return;
+  const t = e.target;
+  hoverRaf = requestAnimationFrame(() => {
+    hoverRaf = 0;
+    const c = candidate(t);
+    if (c === state.hover) return;
+    state.hover = c;
+    place(hoverBar, c && c !== state.sel ? c : null);
+  });
+});
+doc.addEventListener('pointerleave', () => { state.hover = null; place(hoverBar, null); });
+doc.addEventListener('click', e => {
+  const a = e.target.closest('a');
+  if (a) {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) window.open(a.href, '_blank', 'noopener');
+    else toast('Ctrl+clique abre o link');
+  }
+  const box = e.target.closest('.task');
+  if (box && !state.editing) { toggleTask(box.closest('li[data-l]')); return; }
+  if (state.editing) return;
+  if (e.detail >= 2) { if (state.sel) openEditor(state.sel); return; }
+  if (!getSelection().isCollapsed) return;
+  const c = candidate(e.target);
+  if (c) { select(c, {scroll:false}); state.hover = null; place(hoverBar, null); }
+});
+scroller.addEventListener('click', e => { if (!doc.contains(e.target) && !editor.contains(e.target) && !state.editing) select(null); });
+document.addEventListener('pointerdown', e => {
+  if (state.editing && !editor.contains(e.target)) closeEditor();
+  if (!menu.hidden && !menu.contains(e.target) && !btnMenu.contains(e.target)) closeMenu();
+}, true);
+scroller.addEventListener('scroll', () => app.classList.toggle('scrolled', scroller.scrollTop > 2), {passive:true});
+
+/* ---------------- teclado ---------------- */
+function move(dir) {
+  const sel = state.sel;
+  if (!sel || !sel.isConnected) {
+    const vt = scroller.scrollTop - stageY();
+    const blocks = topBlocks();
+    const first = blocks.find(b => { const r = rel(b); return r.top + r.height > vt + 8; }) || blocks[0];
+    return select(first);
+  }
+  const sibs = siblingsOf(sel), n = sibs[sibs.indexOf(sel) + dir];
+  n ? select(n) : bump(dir > 0 ? 'down' : 'up');
+}
+document.addEventListener('keydown', e => {
+  poke();
+  const key = e.key, mod = e.ctrlKey || e.metaKey;
+  if (!alertBox.hidden) { if (key === 'Escape') { e.preventDefault(); answerAlert('cancel'); } return; }
+  if (!backdrop.hidden) { if (key === 'Escape' || key === '?') { e.preventDefault(); closeDialog(); } return; }
+  if (!menu.hidden && (key === 'Escape' || key === 'F10')) { e.preventDefault(); closeMenu(); btnMenu.focus(); return; }
+  if (state.editing) { // dentro do editor, o CodeMirror cuida das teclas (Esc e Ctrl+Enter aplicam)
+    if (!editor.contains(e.target) && key === 'Escape') { e.preventDefault(); closeEditor(); }
+    return;
+  }
+  if (mod && !e.altKey) {
+    const k = key.toLowerCase();
+    if (k === 'o') { e.preventDefault(); openFile(); }
+    else if (k === 's') { e.preventDefault(); save(); }
+    else if (k === 'z') { e.preventDefault(); e.shiftKey ? historyStep(state.redo, state.undo) : historyStep(state.undo, state.redo); }
+    else if (k === 'y') { e.preventDefault(); historyStep(state.redo, state.undo); }
+    return;
+  }
+  if (e.altKey) return;
+  if (key === 'F10') { e.preventDefault(); toggleMenu(); return; }
+  if (e.target.closest && e.target.closest('.popover, input, textarea')) return;
+  const sel = state.sel && state.sel.isConnected ? state.sel : null;
+  switch (key) {
+    case 'ArrowDown': case 'j': move(1); break;
+    case 'ArrowUp': case 'k': move(-1); break;
+    case 'ArrowRight': case 'l': {
+      if (!sel) { move(1); break; }
+      const kids = childrenOf(sel);
+      kids.length ? select(kids[0]) : bump('right');
+      break;
+    }
+    case 'ArrowLeft': case 'h': {
+      if (!sel) break;
+      const p = parentSelectable(sel);
+      p ? select(p) : bump('left');
+      break;
+    }
+    case 'Home': case 'g': { const s = sel ? siblingsOf(sel) : topBlocks(); select(s[0]); break; }
+    case 'End': case 'G': { const s = sel ? siblingsOf(sel) : topBlocks(); select(s[s.length - 1]); break; }
+    case 'Enter': sel ? openEditor(sel) : move(1); break;
+    case 'Escape': if (sel) select(null); break;
+    case '?': openDialog(); break;
+    case ' ': {
+      const li = sel && (sel.tagName === 'LI' ? sel : null);
+      if (li && li.classList.contains('task-item')) { toggleTask(li); break; }
+      return;
+    }
+    default: return;
+  }
+  e.preventDefault();
+});
+
+/* ---------------- OSD de atalhos, toasts ---------------- */
+const k = s => `<kbd>${s}</kbd>`, sep = '<span class="sep">·</span>';
+let pokeT = 0;
+function poke() {
+  hints.classList.remove('idle');
+  clearTimeout(pokeT);
+  pokeT = setTimeout(() => hints.classList.add('idle'), 4500);
+}
+function updateHints() {
+  let html;
+  if (state.editing) html = `${k('Esc')} aplicar e fechar${sep}${k('Ctrl')}${k('Enter')} idem${sep}clique fora também aplica`;
+  else if (state.sel) html = `${k('↑')}${k('↓')} mover${sep}${k('←')}${k('→')} nível${sep}${k('Enter')} editar${sep}${k('Ctrl')}${k('Z')} desfazer`;
+  else html = `${k('↓')} ou clique para selecionar${sep}${k('?')} atalhos`;
+  if (hintsInner.dataset.h === html) return;
+  const first = !hintsInner.dataset.h;
+  hintsInner.dataset.h = html;
+  poke();
+  if (first || !D(1)) { hintsInner.innerHTML = html; return; }
+  hintsInner.animate([{opacity:1}, {opacity:0}], {duration:D(90), fill:'forwards'}).finished.then(a => {
+    hintsInner.innerHTML = hintsInner.dataset.h;
+    a.cancel();
+    hintsInner.animate([{opacity:0, transform:'translateY(3px)'}, {opacity:1, transform:'none'}], {duration:D(200), easing:EASE_OUT});
+  }, () => {});
+}
+function toast(msg, action) {
+  for (const t of toasts.children) t.remove();
+  const t = document.createElement('div');
+  t.className = 'toast' + (action ? '' : ' plain');
+  t.innerHTML = `<span>${esc(msg)}</span>`;
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action.label;
+    b.onclick = () => { action.fn(); dismiss(); };
+    t.appendChild(b);
+  }
+  toasts.appendChild(t);
+  if (D(1)) t.animate([{opacity:0, transform:'translateY(14px) scale(.96)'}, {opacity:1, transform:'none'}], {duration:D(340), easing:'cubic-bezier(.34,1.3,.64,1)'});
+  const timer = setTimeout(dismiss, 3200);
+  function dismiss() {
+    clearTimeout(timer);
+    if (!t.isConnected) return;
+    if (!D(1)) return t.remove();
+    t.animate([{opacity:1}, {opacity:0, transform:'translateY(8px)'}], {duration:D(180), easing:EASE_IN, fill:'forwards'}).finished.then(() => t.remove(), () => t.remove());
+  }
+}
+
+/* ---------------- menu principal, temas ---------------- */
+menu.innerHTML = `
+  <div class="arrow"></div>
+  <div class="styles">${['system','light','dark'].map(m => `<button class="style-btn ${m}" data-scheme="${m}" title="${{system:'Seguir o sistema',light:'Claro',dark:'Escuro'}[m]}"></button>`).join('')}</div>
+  <div class="accents">${Object.entries(ACCENTS).map(([key, c]) => `<button class="accent-dot" style="--c:${c}" data-accent="${key}" title="${ACCENT_NAMES[key]}"></button>`).join('')}</div>
+  <div class="menu-sep"></div>
+  <div class="menu-label">Tema do documento</div>
+  ${DOC_THEMES.map(([key, label]) => `<button class="menu-item" data-doc="${key}"><span>${label}</span>${CHECK_SVG}</button>`).join('')}
+  <div class="menu-sep"></div>
+  <div class="menu-label">Edição</div>
+  ${TOGGLES.map(([key, label, sub]) => `<button class="menu-item" data-toggle="${key}"><span>${label}<small>${sub}</small></span><span class="switch"></span></button>`).join('')}
+  <div class="menu-sep"></div>
+  <button class="menu-item" data-act="open"><span>Abrir arquivo…</span><span class="accel">Ctrl+O</span></button>
+  <button class="menu-item" data-act="keys"><span>Atalhos de teclado</span><span class="accel">?</span></button>`;
+function refreshMenu() {
+  for (const b of menu.querySelectorAll('[data-scheme]')) b.classList.toggle('sel', b.dataset.scheme === prefs.scheme);
+  for (const b of menu.querySelectorAll('[data-accent]')) b.classList.toggle('sel', b.dataset.accent === prefs.accent);
+  for (const b of menu.querySelectorAll('[data-doc]')) b.classList.toggle('sel', b.dataset.doc === prefs.doc);
+  for (const b of menu.querySelectorAll('[data-toggle]')) b.classList.toggle('on', !!prefs[b.dataset.toggle]);
+}
+function openMenu() {
+  if (!menu.hidden) return;
+  refreshMenu();
+  menu.hidden = false;
+  btnMenu.classList.add('on');
+  const ar = app.getBoundingClientRect(), br = btnMenu.getBoundingClientRect();
+  const right = ar.right - (br.left + br.width / 2) - 8 - 6;
+  menu.querySelector('.arrow').style.right = right + 'px';
+  menu.style.transformOrigin = `calc(100% - ${right + 6}px) -6px`;
+  if (D(1)) menu.animate([{opacity:0, transform:'translateY(-6px) scale(.95)'}, {opacity:1, transform:'none'}], {duration:D(220), easing:EASE_OUT});
+  menu.querySelector('.style-btn.sel')?.focus({preventScroll:true});
+}
+function closeMenu() {
+  if (menu.hidden || menu.dataset.closing) return;
+  btnMenu.classList.remove('on');
+  if (!D(1)) { menu.hidden = true; return; }
+  menu.dataset.closing = '1';
+  menu.animate([{opacity:1}, {opacity:0, transform:'translateY(-4px) scale(.97)'}], {duration:D(130), easing:EASE_IN, fill:'forwards'})
+    .finished.then(a => { menu.hidden = true; delete menu.dataset.closing; a.cancel(); }, () => {});
+}
+const toggleMenu = () => menu.hidden ? openMenu() : closeMenu();
+btnMenu.addEventListener('click', toggleMenu);
+function applyScheme() {
+  const dark = prefs.scheme === 'dark' || (prefs.scheme === 'system' && mqDark.matches);
+  root.classList.toggle('dark', dark);
+}
+mqDark.addEventListener('change', () => { if (prefs.scheme === 'system') applyScheme(); });
+function setScheme(mode, origin) {
+  if (prefs.scheme === mode) return;
+  const wasDark = root.classList.contains('dark');
+  prefs.scheme = mode; savePrefs();
+  const willDark = mode === 'dark' || (mode === 'system' && mqDark.matches);
+  const run = () => { applyScheme(); refreshMenu(); };
+  if (wasDark === willDark || !document.startViewTransition || !D(1)) return run();
+  const r = origin.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  root.classList.add('vt-circle');
+  const vt = document.startViewTransition(run);
+  vt.ready.then(() => {
+    const R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    root.animate({clipPath:[`circle(0px at ${x}px ${y}px)`, `circle(${R}px at ${x}px ${y}px)`]},
+      {duration:D(600), easing:EASE_OUT, pseudoElement:'::view-transition-new(root)'});
+  }, () => {});
+  vt.finished.finally(() => root.classList.remove('vt-circle'));
+}
+function setAccent(key) {
+  prefs.accent = key; savePrefs();
+  root.style.setProperty('--accent', ACCENTS[key]);
+  refreshMenu();
+}
+function setDocTheme(key) {
+  if (prefs.doc === key) return;
+  prefs.doc = key; savePrefs();
+  const run = () => { root.dataset.doc = key; refreshMenu(); relayout(); };
+  if (document.startViewTransition && D(1)) document.startViewTransition(run); else run();
+}
+menu.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if (d.scheme) setScheme(d.scheme, b);
+  else if (d.accent) setAccent(d.accent);
+  else if (d.doc) setDocTheme(d.doc);
+  else if (d.toggle) { prefs[d.toggle] = !prefs[d.toggle]; savePrefs(); if (d.toggle === 'slow') syncSpeed(); refreshMenu(); }
+  else if (d.act === 'open') { closeMenu(); openFile(); }
+  else if (d.act === 'keys') { closeMenu(); openDialog(); }
+});
+
+function openDialog(bd = backdrop) {
+  bd.getAnimations({subtree:true}).forEach(x => x.cancel());
+  bd.hidden = false;
+  if (!D(1)) return;
+  bd.animate([{opacity:0}, {opacity:1}], {duration:D(200)});
+  bd.firstElementChild.animate([{opacity:0, transform:'scale(.94)'}, {opacity:1, transform:'none'}], {duration:D(300), easing:'cubic-bezier(.34,1.2,.64,1)'});
+}
+function closeDialog(bd = backdrop) {
+  if (!D(1)) { bd.hidden = true; return; }
+  bd.firstElementChild.animate([{opacity:1}, {opacity:0, transform:'scale(.97)'}], {duration:D(140), easing:EASE_IN, fill:'forwards'});
+  bd.animate([{opacity:1}, {opacity:0}], {duration:D(160), fill:'forwards'}).finished.then(() => {
+    bd.hidden = true;
+    bd.getAnimations({subtree:true}).forEach(x => x.cancel());
+  }, () => {});
+}
+backdrop.addEventListener('click', e => { if (e.target === backdrop) closeDialog(); });
+
+/* Alterações não salvas: pergunta antes de fechar a janela ou abrir outro arquivo. */
+let alertResolve = null;
+function askSave() {
+  if (alertResolve) return Promise.resolve('cancel');
+  $('alertBody').textContent = `Se você não salvar, as alterações em “${$('fileName').textContent}” serão perdidas.`;
+  openDialog(alertBox);
+  alertBox.querySelector('[data-r="save"]').focus({preventScroll:true});
+  return new Promise(res => { alertResolve = res; });
+}
+function answerAlert(r) {
+  if (!alertResolve) return;
+  const res = alertResolve;
+  alertResolve = null;
+  closeDialog(alertBox);
+  scroller.focus({preventScroll:true});
+  res(r);
+}
+alertBox.addEventListener('click', e => {
+  const b = e.target.closest('[data-r]');
+  if (b) answerAlert(b.dataset.r);
+  else if (e.target === alertBox) answerAlert('cancel');
+});
+async function guardUnsaved() { // true = pode seguir (salvo, descartado ou nada a salvar)
+  if (state.editing) closeEditor();
+  if (state.src === state.saved) return true;
+  const r = await askSave();
+  if (r === 'cancel') return false;
+  if (r === 'save') return save();
+  return true;
+}
+
+/* ---------------- arquivos ---------------- */
+// No app (Tauri) os arquivos passam pelo Rust; no navegador, cai no <input type=file> e no download.
+const fileInput = $('fileInput');
+const MD_FILTERS = [{name:'Markdown', extensions:['md','markdown','mdown','txt']}];
+let current = {path:null, name:'PLANO-DE-TESTES.md'};
+async function openFile() {
+  if (!(await guardUnsaved())) return;
+  if (!TAURI) return fileInput.click();
+  const path = await TAURI.dialog.open({multiple:false, directory:false, filters:MD_FILTERS});
+  if (path) openPath(path);
+}
+async function openPath(path) {
+  try { loadFile(await TAURI.core.invoke('read_file', {path})); }
+  catch (err) { toast(`Não consegui abrir: ${err}`); }
+}
+function setFileInfo(f) {
+  current = {path:f.path, name:f.name};
+  $('fileName').textContent = f.name;
+  $('filePath').textContent = f.dir;
+  if (TAURI) TAURI.window.getCurrentWindow().setTitle(f.name).catch(() => {});
+}
+function loadFile(f) { loadDocument(f.contents, f.name, f.dir); setFileInfo(f); }
+$('btnOpen').addEventListener('click', openFile);
+fileInput.addEventListener('change', async () => {
+  const f = fileInput.files[0];
+  if (f) loadDocument(await f.text(), f.name, 'arquivo local');
+  fileInput.value = '';
+});
+if (TAURI) {
+  TAURI.webview.getCurrentWebview().onDragDropEvent(e => {
+    const t = e.payload.type;
+    if (t === 'enter' || t === 'over') drop.classList.add('on');
+    else if (t === 'leave') drop.classList.remove('on');
+    else if (t === 'drop') {
+      drop.classList.remove('on');
+      const p = (e.payload.paths || [])[0];
+      if (p) guardUnsaved().then(ok => { if (ok) openPath(p); });
+    }
+  });
+  const win = TAURI.window.getCurrentWindow();
+  $('btnClose').addEventListener('click', () => win.close());
+  // Vale para o botão, o atalho do compositor (niri, GNOME…) e qualquer outro pedido de fechar.
+  win.onCloseRequested(async ev => { if (!(await guardUnsaved())) ev.preventDefault(); });
+} else {
+  window.addEventListener('beforeunload', e => { if (state.src !== state.saved) { e.preventDefault(); e.returnValue = ''; } });
+  let dragDepth = 0;
+  app.addEventListener('dragenter', e => { if ([...e.dataTransfer.types].includes('Files')) { dragDepth++; drop.classList.add('on'); } });
+  app.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; drop.classList.remove('on'); } });
+  app.addEventListener('dragover', e => e.preventDefault());
+  app.addEventListener('drop', async e => {
+    e.preventDefault(); dragDepth = 0; drop.classList.remove('on');
+    const f = e.dataTransfer.files[0];
+    if (f && await guardUnsaved()) loadDocument(await f.text(), f.name, 'arquivo local');
+  });
+}
+async function save() { // true = salvo (ou nada a salvar); false = cancelado ou erro
+  if (state.editing) closeEditor();
+  if (!TAURI) {
+    if (state.src === state.saved) { toast('Nada para salvar'); return true; }
+    state.saved = state.src; updateDirty();
+    toast('Salvo nesta sessão', {label:'Baixar .md', fn:download});
+    return true;
+  }
+  if (state.src === state.saved && current.path) { toast('Nada para salvar'); return true; }
+  let path = current.path;
+  if (!path) { path = await TAURI.dialog.save({defaultPath:current.name, filters:MD_FILTERS}); if (!path) return false; }
+  const snapshot = state.src;
+  try {
+    setFileInfo(await TAURI.core.invoke('save_file', {path, contents:snapshot}));
+    state.saved = snapshot; updateDirty();
+    toast('Salvo');
+    return true;
+  } catch (err) { toast(`Erro ao salvar: ${err}`); return false; }
+}
+function download() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([state.src], {type:'text/markdown'}));
+  a.download = $('fileName').textContent;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const updateDirty = () => $('dirty').classList.toggle('on', state.src !== state.saved);
+function loadDocument(text, name, path) {
+  if (state.editing) { state.editing = null; editor.hidden = true; ro.unobserve(editor); doc.classList.remove('dimming'); }
+  state.src = state.saved = text;
+  state.undo = []; state.redo = [];
+  ensureHljs(text);
+  doc.innerHTML = md.render(text);
+  for (const n of topBlocks()) n._sig = sigOf(n);
+  select(null);
+  $('fileName').textContent = name;
+  $('filePath').textContent = path;
+  updateDirty();
+  scroller.scrollTop = 0;
+  if (D(1)) topBlocks().slice(0, 14).forEach((n, i) =>
+    n.animate([{opacity:0, transform:'translateY(10px)'}, {opacity:1, transform:'none'}], {duration:D(460), delay:D(i * 24), easing:EASE_OUT, fill:'backwards'}));
+}
+
+/* ---------------- layout ---------------- */
+function relayout() {
+  place(selBar, state.sel, {snap:true}); place(tint, state.sel, {snap:true}); place(hoverBar, null);
+  positionEditor(true);
+}
+let lastW = 0;
+new ResizeObserver(() => { if (scroller.clientWidth !== lastW) { lastW = scroller.clientWidth; relayout(); } }).observe(scroller);
+document.fonts && document.fonts.ready.then(relayout);
+
+/* ---------------- início ---------------- */
+syncSpeed();
+mqReduce.addEventListener('change', syncSpeed);
+root.dataset.doc = prefs.doc;
+root.style.setProperty('--accent', ACCENTS[prefs.accent] || ACCENTS.blue);
+applyScheme();
+const loadSample = () => loadDocument($('sample').textContent.replace(/^\n/, ''), 'PLANO-DE-TESTES.md', 'exemplo embutido');
+if (TAURI) TAURI.core.invoke('initial_file').then(f => f ? loadFile(f) : loadSample(), err => { loadSample(); toast(`Não consegui abrir: ${err}`); });
+else loadSample();
+if (root.classList.contains('standalone')) scroller.focus({preventScroll:true});
+window.__proto = {state, select, openEditor, closeEditor, move};
+})();

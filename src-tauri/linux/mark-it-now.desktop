@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Mark It Now
+GenericName=Leitor de Markdown
+Comment={{comment}}
+Keywords=markdown;md;leitor;visualizador;editor;
+Exec=mark-it-now %F
+Icon=mark-it-now
+Terminal=false
+StartupNotify=true
+StartupWMClass=mark-it-now
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;

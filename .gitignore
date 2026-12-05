@@ -25,3 +25,7 @@ dist-ssr
 
 # bibliotecas copiadas de node_modules (npm run vendor)
 src/vendor
+dist/
+
+# testes de interface: screenshots e logs
+dev/e2e/out

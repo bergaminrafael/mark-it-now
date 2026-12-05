@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ícone simbólico do mark-it-now (16×16): linha de título, um bloco selecionado
+     com a barra à esquerda e um lápis no canto. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <g fill="#2e3436">
+    <!-- título -->
+    <rect x="1" y="1" width="9" height="2" rx="1"/>
+    <!-- bloco selecionado: barra + duas linhas -->
+    <rect x="1" y="5" width="2" height="10" rx="1"/>
+    <rect x="5" y="5" width="10" height="2" rx="1"/>
+    <rect x="5" y="9" width="4" height="2" rx="1"/>
+    <!-- lápis -->
+    <path d="M8.5 12.5 L13.5 7.5 L15.5 9.5 L10.5 14.5 L8 15 Z"/>
+  </g>
+</svg>

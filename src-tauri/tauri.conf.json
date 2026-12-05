@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "leitor-md",
-  "version": "0.1.0",
-  "identifier": "io.github.leitormd",
+  "productName": "mark-it-now",
+  "version": "0.9.0",
+  "identifier": "io.github.bergaminrafael.MarkItNow",
   "build": {
     "frontendDist": "../src"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Leitor Markdown",
+        "title": "Mark It Now",
         "width": 1000,
         "height": 820,
         "minWidth": 420,
@@ -20,18 +20,64 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' doc: http://doc.localhost data: blob: https: http:",
+        "media-src": "'self' doc: https:",
+        "font-src": "'self' data:",
+        "connect-src": "ipc: http://ipc.localhost",
+        "worker-src": "blob:",
+        "child-src": "blob:",
+        "frame-src": "'none'",
+        "object-src": "'none'",
+        "form-action": "'none'",
+        "base-uri": "'none'"
+      }
     }
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "deb"
+    ],
     "icon": [
       "icons/32x32.png",
+      "icons/64x64.png",
       "icons/128x128.png",
-      "icons/128x128@2x.png",
+      "icons/256x256.png",
+      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "category": "Productivity",
+    "shortDescription": "Leitor de markdown com edição por bloco",
+    "longDescription": "Abre arquivos markdown já formatados. Selecione um bloco e aperte Enter para editar o markdown original dele num mini editor; Esc aplica.",
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown",
+          "mdown",
+          "mkd"
+        ],
+        "mimeType": "text/markdown",
+        "name": "Markdown",
+        "role": "Viewer"
+      }
+    ],
+    "publisher": "bergaminrafael",
+    "homepage": "https://github.com/bergaminrafael/mark-it-now",
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/mark-it-now.desktop",
+        "section": "text",
+        "files": {
+          "/usr/share/icons/hicolor/scalable/apps/mark-it-now.svg": "../assets/icon/mark-it-now.svg",
+          "/usr/share/icons/hicolor/symbolic/apps/mark-it-now-symbolic.svg": "../assets/icon/mark-it-now-symbolic.svg"
+        }
+      }
+    }
   }
 }

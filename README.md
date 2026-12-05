@@ -2,7 +2,8 @@
 
 Leitor de markdown para Linux/GNOME com edição por bloco: o arquivo abre formatado; selecione um
 elemento (mouse ou ↑ ↓), aperte **Enter** para editar o markdown original num mini editor e **Esc**
-para aplicar.
+para aplicar. **Ctrl+F** localiza e **Ctrl+H** substitui no markdown (texto, palavra inteira ou regex), com as
+ocorrências realçadas no texto formatado.
 
 Stack: Tauri 2 (Rust) + WebKitGTK; interface em HTML/CSS/JS puro (`src/`), markdown-it, highlight.js e
 CodeMirror 6 no mini editor. highlight.js e CodeMirror são carregados sob demanda; o CodeMirror é

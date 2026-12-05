@@ -18,6 +18,7 @@
   --code-bg:rgba(0,0,6,.045); --code-fg:#a33f00;
   --ed-bg:#ffffff; --ed-line:rgba(0,0,6,.035);
   --accent-text:color-mix(in oklab,var(--accent) 80%,black);
+  --find-bg:rgba(246,211,45,.45); --find-cur-bg:#f8d936; --find-tick:#c88800;
   --sx-mk:rgba(0,0,6,.36); --sx-code:#b34700; --sx-str:#1f7a3a; --sx-kw:#8a2fa8; --sx-num:#b05a00; --sx-com:rgba(0,0,6,.45); --sx-url:rgba(0,0,6,.45);
 
   --doc-font:var(--sys-doc-font,"Adwaita Sans"),var(--ui-font); --doc-size:16px; --doc-lh:1.65; --doc-max:760px;
@@ -35,6 +36,7 @@
   --code-bg:rgba(255,255,255,.065); --code-fg:#ffbe6f;
   --ed-bg:#141417; --ed-line:rgba(255,255,255,.04);
   --accent-text:color-mix(in oklab,var(--accent) 68%,white);
+  --find-bg:rgba(246,211,45,.28); --find-cur-bg:#f6d32d; --find-tick:#f6d32d;
   --sx-mk:rgba(255,255,255,.36); --sx-code:#ffbe6f; --sx-str:#8ff0a4; --sx-kw:#dc8add; --sx-num:#f9f06b; --sx-com:rgba(255,255,255,.45); --sx-url:rgba(255,255,255,.45);
   color-scheme:dark;
 }
@@ -273,3 +275,47 @@ kbd{font:700 11px var(--ui-font);padding:1px 6px;border-radius:5px;background:va
 .accent-dot.system.sel{box-shadow:0 0 0 2px var(--popover-bg),0 0 0 4px var(--accent)}
 :root.hc{--border:rgba(0,0,6,.5);--hairline:rgba(0,0,6,.3);--dim:rgba(0,0,6,.75)}
 :root.hc.dark{--border:rgba(255,255,255,.5);--hairline:rgba(255,255,255,.3);--dim:rgba(255,255,255,.8)}
+
+/* ---------- localizar e substituir (atua sobre o markdown; o realce aparece no texto formatado) ---------- */
+.find{position:absolute;top:55px;right:12px;z-index:5;width:min(520px,calc(100% - 24px));padding:6px;border-radius:14px;
+  background:var(--popover-bg);box-shadow:var(--popover-shadow);user-select:none;transform-origin:calc(100% - 40px) 0}
+.find-row{display:flex;align-items:center;gap:3px}
+.find-row>.btn.icon{width:32px;height:32px;min-width:32px;border-radius:8px}
+.entry{flex:1;min-width:0;display:flex;align-items:center;gap:7px;height:34px;padding:0 3px 0 10px;margin-right:3px;border-radius:9px;background:var(--btn);cursor:text;
+  transition:box-shadow calc(var(--s)*160ms),background-color calc(var(--s)*160ms)}
+.entry:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 60%,transparent)}
+.entry>svg{width:16px;height:16px;flex:none;fill:currentColor;opacity:.5}
+.entry input{flex:1;min-width:0;height:100%;border:0;padding:0;background:none;color:inherit;font:inherit;font-size:14.5px;outline:none}
+.entry input::placeholder{color:var(--dim);opacity:.8}
+.entry.error{color:var(--destructive);background:color-mix(in srgb,var(--destructive) 10%,var(--btn))}
+.entry.error:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--destructive) 55%,transparent)}
+.entry.error input{color:var(--fg)}
+.find-count{flex:none;font-size:12.5px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+.entry.error .find-count{color:var(--destructive)}
+.find-opts{display:flex;gap:1px;flex:none}
+.opt{width:28px;height:26px;border:0;border-radius:6px;background:transparent;color:var(--dim);font:700 12.5px var(--ui-font);cursor:default;
+  transition:background-color calc(var(--s)*120ms),color calc(var(--s)*120ms)}
+.opt:hover{background:var(--btn);color:var(--fg)}
+.opt.mono{font-family:var(--mono);font-size:13px;letter-spacing:-.04em}
+.opt.word{text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px}
+.opt[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--accent-text)}
+.opt:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 60%,transparent);outline-offset:-1px}
+#findToggleReplace svg{transition:transform calc(var(--s)*260ms) var(--ease-spring)}
+.find.replacing #findToggleReplace{background:var(--btn-active)}
+.reveal{display:grid;grid-template-rows:0fr;transition:grid-template-rows calc(var(--s)*260ms) var(--ease-out)}
+.reveal>.find-row{min-height:0;overflow:hidden;padding:0;opacity:0;transition:opacity calc(var(--s)*160ms),padding-top calc(var(--s)*260ms) var(--ease-out)}
+.find.replacing .reveal{grid-template-rows:1fr}
+.find.replacing .reveal>.find-row{opacity:1;padding-top:6px}
+.replace-row .btn{height:32px;padding:0 12px;font-size:14px;border-radius:8px}
+.btn:disabled{opacity:.45;pointer-events:none}
+#btnFind.on{background:var(--btn-active)}
+
+::highlight(find){background-color:var(--find-bg)}
+::highlight(find-cur){background-color:var(--find-cur-bg);color:#1e1e1e}
+.find-box{position:absolute;left:-12px;right:-12px;border-radius:8px;background:var(--find-bg);opacity:.55}
+.find-box.cur{opacity:1;box-shadow:0 0 0 2px var(--find-cur-bg)}
+.find-pulse{position:absolute;border-radius:4px;background:var(--find-cur-bg);box-shadow:0 1px 6px rgba(0,0,0,.25);pointer-events:none}
+.find-ruler{position:absolute;top:47px;right:0;bottom:0;width:10px;z-index:3;pointer-events:none}
+.find-ruler i{position:absolute;left:3px;right:2px;height:2px;border-radius:1px;background:var(--find-tick);opacity:.85}
+.find-ruler i.cur{left:1px;right:0;height:4px;margin-top:-1px;background:var(--accent);opacity:1}
+@media (max-width:560px){.find-count{display:none}}

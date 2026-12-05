@@ -16,6 +16,9 @@
       <div class="subtitle" id="filePath" data-tauri-drag-region>~/projetos/exemplo/docs</div>
     </div>
     <div class="hb-end" data-tauri-drag-region>
+      <button class="btn icon flat" id="btnFind" title="Localizar (Ctrl+F)" aria-controls="find">
+        <svg viewBox="0 0 16 16"><path d="M6.5 1a5.5 5.5 0 0 1 4.37 8.84l3.9 3.9-1.06 1.06-3.9-3.9A5.5 5.5 0 1 1 6.5 1zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>
+      </button>
       <button class="btn icon flat" id="btnMenu" title="Menu principal (F10)" aria-haspopup="menu">
         <svg viewBox="0 0 16 16"><rect x="1" y="2.5" width="14" height="2" rx="1"/><rect x="1" y="7" width="14" height="2" rx="1"/><rect x="1" y="11.5" width="14" height="2" rx="1"/></svg>
       </button>
@@ -44,6 +47,35 @@
     </div>
   </main>
 
+  <div class="find" id="find" hidden role="search" aria-label="Localizar e substituir no markdown">
+    <div class="find-row">
+      <label class="entry" id="findEntry">
+        <svg viewBox="0 0 16 16"><path d="M6.5 1a5.5 5.5 0 0 1 4.37 8.84l3.9 3.9-1.06 1.06-3.9-3.9A5.5 5.5 0 1 1 6.5 1zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>
+        <input id="findInput" placeholder="Localizar no markdown" spellcheck="false" autocomplete="off" aria-describedby="findCount">
+        <span class="find-count" id="findCount" aria-live="polite"></span>
+        <span class="find-opts">
+          <button type="button" tabindex="-1" class="opt" data-opt="findCase" title="Diferenciar maiúsculas e minúsculas (Alt+C)" aria-pressed="false">Aa</button>
+          <button type="button" tabindex="-1" class="opt word" data-opt="findWord" title="Só palavras inteiras (Alt+W)" aria-pressed="false">ab</button>
+          <button type="button" tabindex="-1" class="opt mono" data-opt="findRegex" title="Expressão regular (Alt+R)" aria-pressed="false">.*</button>
+        </span>
+      </label>
+      <button type="button" tabindex="-1" class="btn icon flat" id="findPrev" title="Anterior (Shift+Enter)"><svg viewBox="0 0 16 16"><path d="M8 4.6 13.4 10l-1.06 1.06L8 6.72l-4.34 4.34L2.6 10z"/></svg></button>
+      <button type="button" tabindex="-1" class="btn icon flat" id="findNext" title="Próximo (Enter)"><svg viewBox="0 0 16 16"><path d="M8 11.4 2.6 6l1.06-1.06L8 9.28l4.34-4.34L13.4 6z"/></svg></button>
+      <button type="button" tabindex="-1" class="btn icon flat" id="findToggleReplace" title="Substituir (Ctrl+H)" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M2 3.25h7.5v1.5H2zM2 7.25h5v1.5H2zM2 11.25h4v1.5H2z"/><path d="M11.75 6.5h1.5v5.19l1.47-1.47 1.06 1.06L12.5 14.56 9.22 11.28l1.06-1.06 1.47 1.47z"/></svg></button>
+      <button type="button" tabindex="-1" class="btn icon flat" id="findClose" title="Fechar (Esc)"><svg viewBox="0 0 16 16"><path d="M4.28 3.22 8 6.94l3.72-3.72 1.06 1.06L9.06 8l3.72 3.72-1.06 1.06L8 9.06l-3.72 3.72-1.06-1.06L6.94 8 3.22 4.28z"/></svg></button>
+    </div>
+    <div class="reveal" id="replaceReveal" inert>
+      <div class="find-row replace-row">
+        <label class="entry">
+          <svg viewBox="0 0 16 16"><path d="M2 3.25h7.5v1.5H2zM2 7.25h5v1.5H2zM2 11.25h4v1.5H2z"/><path d="M11.75 6.5h1.5v5.19l1.47-1.47 1.06 1.06L12.5 14.56 9.22 11.28l1.06-1.06 1.47 1.47z"/></svg>
+          <input id="replaceInput" placeholder="Substituir por" spellcheck="false" autocomplete="off">
+        </label>
+        <button type="button" class="btn" id="btnReplace" title="Substituir esta ocorrência (Enter)">Substituir</button>
+        <button type="button" class="btn" id="btnReplaceAll" title="Substituir todas (Ctrl+Enter)">Tudo</button>
+      </div>
+    </div>
+  </div>
+  <div class="find-ruler" id="findRuler" aria-hidden="true"></div>
   <div class="hints" id="hints"><span class="hints-inner" id="hintsInner"></span></div>
   <div class="toasts" id="toasts"></div>
   <div class="popover" id="menu" hidden role="menu"></div>
@@ -60,6 +92,12 @@
       <div class="krow"><span>Desfazer / refazer</span><span><kbd>Ctrl</kbd><kbd>Z</kbd> <kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>Z</kbd></span></div>
       <div class="krow"><span>Abrir / salvar</span><span><kbd>Ctrl</kbd><kbd>O</kbd> <kbd>Ctrl</kbd><kbd>S</kbd></span></div>
       <div class="krow"><span>Menu principal</span><span><kbd>F10</kbd></span></div>
+      <h3>Localizar no markdown</h3>
+      <div class="krow"><span>Localizar / substituir</span><span><kbd>Ctrl</kbd><kbd>F</kbd> <kbd>Ctrl</kbd><kbd>H</kbd></span></div>
+      <div class="krow"><span>Próxima / anterior</span><span><kbd>Enter</kbd> <kbd>⇧</kbd><kbd>Enter</kbd> <kbd>F3</kbd></span></div>
+      <div class="krow"><span>Maiúsculas · palavra inteira · regex</span><span><kbd>Alt</kbd><kbd>C</kbd> <kbd>Alt</kbd><kbd>W</kbd> <kbd>Alt</kbd><kbd>R</kbd></span></div>
+      <div class="krow"><span>Substituir todas</span><span><kbd>Ctrl</kbd><kbd>Enter</kbd></span></div>
+      <div class="krow"><span>Fechar e editar a ocorrência</span><span><kbd>Esc</kbd> e <kbd>Enter</kbd></span></div>
       <h3>Mini editor</h3>
       <div class="krow"><span>Aplicar e fechar</span><span><kbd>Esc</kbd> <kbd>Ctrl</kbd><kbd>Enter</kbd></span></div>
       <div class="krow"><span>Recuar</span><span><kbd>Tab</kbd></span></div>

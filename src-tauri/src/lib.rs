@@ -1,9 +1,11 @@
 mod appearance;
+mod document;
 
 use serde::Serialize;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Runtime};
 
 /// Arquivo aberto: caminho absoluto, nome, pasta para exibir (com ~) e conteúdo.
 #[derive(Serialize)]
@@ -33,21 +35,22 @@ fn doc(p: &Path, contents: String) -> Doc {
 }
 
 #[tauri::command]
-fn read_file(path: String) -> Result<Doc, String> {
+fn read_file<R: Runtime>(app: AppHandle<R>, path: String) -> Result<Doc, String> {
     let p = fs::canonicalize(&path).map_err(|e| format!("{path}: {e}"))?;
     let contents = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    document::set_current(&app, &p);
     Ok(doc(&p, contents))
 }
 
-/// Arquivo passado na linha de comando (`leitor-md arquivo.md`) ou em LEITOR_FILE.
+/// Arquivo passado na linha de comando (`mark-it-now arquivo.md`) ou em MARK_IT_NOW_FILE.
 #[tauri::command]
-fn initial_file() -> Result<Option<Doc>, String> {
+fn initial_file<R: Runtime>(app: AppHandle<R>) -> Result<Option<Doc>, String> {
     let arg = std::env::args()
         .skip(1)
         .find(|a| !a.starts_with('-'))
-        .or_else(|| std::env::var("LEITOR_FILE").ok().filter(|s| !s.is_empty()));
+        .or_else(|| std::env::var("MARK_IT_NOW_FILE").ok().filter(|s| !s.is_empty()));
     match arg {
-        Some(a) => read_file(a).map(Some),
+        Some(a) => read_file(app, a).map(Some),
         None => Ok(None),
     }
 }
@@ -55,7 +58,7 @@ fn initial_file() -> Result<Option<Doc>, String> {
 /// Grava de forma atômica: temporário na mesma pasta, fsync e rename por cima do original.
 /// Assim, uma queda no meio da gravação nunca deixa o arquivo pela metade.
 #[tauri::command]
-fn save_file(path: String, contents: String) -> Result<Doc, String> {
+fn save_file<R: Runtime>(app: AppHandle<R>, path: String, contents: String) -> Result<Doc, String> {
     let p = PathBuf::from(&path);
     let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = p.file_name().ok_or("caminho sem nome de arquivo")?.to_string_lossy().into_owned();
@@ -78,6 +81,7 @@ fn save_file(path: String, contents: String) -> Result<Doc, String> {
         return Err(format!("{}: {e}", p.display()));
     }
     let p = fs::canonicalize(&p).unwrap_or(p);
+    document::set_current(&app, &p); // "salvar como" passa a observar o arquivo novo
     Ok(doc(&p, String::new()))
 }
 
@@ -100,6 +104,14 @@ fn tune_webkit(wv: tauri::webview::PlatformWebview) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(document::Opened::default())
+        .register_asynchronous_uri_scheme_protocol("doc", document::protocol)
+        // a janela nunca sai do app: links são tratados no frontend; o resto é bloqueado
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("nav-guard")
+                .on_navigation(|_, url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost") || url.scheme() == "about")
+                .build(),
+        )
         .setup(|app| {
             #[cfg(target_os = "linux")]
             {
@@ -113,7 +125,13 @@ pub fn run() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![read_file, initial_file, save_file, appearance::get_appearance])
+        .invoke_handler(tauri::generate_handler![
+            read_file,
+            initial_file,
+            save_file,
+            document::resolve_link,
+            appearance::get_appearance
+        ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o app");
 }

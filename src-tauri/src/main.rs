@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    leitor_md_lib::run()
+    mark_it_now_lib::run()
 }

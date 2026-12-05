@@ -1,6 +1,6 @@
 [package]
-name = "leitor-md"
-version = "0.1.0"
+name = "mark-it-now"
+version = "0.9.0"
 description = "Leitor de markdown com edição por bloco"
 authors = []
 edition = "2024"
@@ -11,7 +11,7 @@ edition = "2024"
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "leitor_md_lib"
+name = "mark_it_now_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -26,6 +26,8 @@ serde_json = "1"
 ashpd = { version = "0.14.3", default-features = false, features = ["tokio", "settings"] }
 tokio = { version = "1.54.1", features = ["time"] }
 futures-util = { version = "0.3.34", default-features = false }
+notify = { version = "8", default-features = false }
+percent-encoding = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

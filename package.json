@@ -1,11 +1,11 @@
 {
-  "name": "leitor-md",
+  "name": "mark-it-now",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.9.0",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
-    "vendor": "mkdir -p src/vendor && cp node_modules/markdown-it/dist/markdown-it.min.js node_modules/@highlightjs/cdn-assets/highlight.min.js src/vendor/ && esbuild lib/codemirror-entry.js --bundle --format=iife --global-name=CM --minify --legal-comments=none --outfile=src/vendor/codemirror.js --log-level=warning",
+    "vendor": "mkdir -p src/vendor && cp node_modules/markdown-it/dist/markdown-it.min.js node_modules/@highlightjs/cdn-assets/highlight.min.js node_modules/dompurify/dist/purify.min.js src/vendor/ && esbuild lib/codemirror-entry.js --bundle --format=iife --global-name=CM --minify --legal-comments=none --outfile=src/vendor/codemirror.js --log-level=warning",
     "postinstall": "npm run vendor"
   },
   "devDependencies": {
@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@highlightjs/cdn-assets": "11.11.1",
+    "dompurify": "3.5.1",
     "markdown-it": "14.1.0"
   }
 }

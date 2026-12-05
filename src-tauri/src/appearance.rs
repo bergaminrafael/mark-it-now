@@ -85,8 +85,8 @@ pub fn get_appearance(state: State<'_, Current>) -> Option<Appearance> {
 }
 
 fn publish<R: Runtime>(app: &AppHandle<R>, a: Appearance) {
-    if std::env::var_os("LEITOR_DEBUG").is_some() {
-        eprintln!("leitor-md: aparência do sistema: {a:?}");
+    if std::env::var_os("MARK_IT_NOW_DEBUG").is_some() {
+        eprintln!("mark-it-now: aparência do sistema: {a:?}");
     }
     // tema GTK da janela (diálogos nativos, como o seletor de arquivos, seguem o mesmo esquema)
     if let Some(w) = app.get_webview_window("main") {
@@ -110,7 +110,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         Some((settings, a))
     });
     let Some((settings, initial)) = first else {
-        eprintln!("leitor-md: portal de configurações indisponível; usando a aparência padrão");
+        eprintln!("mark-it-now: portal de configurações indisponível; usando a aparência padrão");
         return;
     };
     publish(app, initial);

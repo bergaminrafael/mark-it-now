@@ -26,12 +26,12 @@ const CHECK_SVG = '<svg class="check" viewBox="0 0 16 16"><path d="M6.2 11.6 2.6
 const prefs = (() => {
   const d = {v:2,scheme:'system',accent:'system',doc:'adwaita',floating:true,live:true,dim:true,slow:false,findCase:false,findWord:false,findRegex:false};
   try {
-    const saved = JSON.parse(localStorage.getItem('mdproto.prefs') || '{}');
+    const saved = JSON.parse(localStorage.getItem('mark-it-now.prefs') || localStorage.getItem('mdproto.prefs') || '{}');
     if (!saved.v) delete saved.accent; // v1 não tinha "cor do sistema": passa a seguir o sistema
     return {...d, ...saved, v:2};
   } catch { return d; }
 })();
-const savePrefs = () => { try { localStorage.setItem('mdproto.prefs', JSON.stringify(prefs)); } catch {} };
+const savePrefs = () => { try { localStorage.setItem('mark-it-now.prefs', JSON.stringify(prefs)); } catch {} };
 const speed = () => mqReduce.matches ? 0 : (prefs.slow ? 5 : 1);
 const D = ms => ms * speed();
 const syncSpeed = () => root.style.setProperty('--s', String(speed() || 0.001));
@@ -61,6 +61,10 @@ const md = window.markdownit({
     return '';
   }
 });
+// HTML embutido: só passa pelo DOMPurify quando o documento tem HTML (o caso comum não paga nada)
+md.core.ruler.push('has_html', st => {
+  st.env.html = st.tokens.some(t => t.type === 'html_block' || (t.children && t.children.some(c => c.type === 'html_inline')));
+});
 md.core.ruler.push('source_map', st => {
   const t = st.tokens;
   for (let i = 0; i < t.length; i++) {
@@ -80,6 +84,20 @@ md.core.ruler.push('source_map', st => {
     }
   }
 });
+// âncoras no formato do GitHub (#meu-titulo); data-slug em vez de id: não colide com nada da página
+const slugify = s => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/\s/g, '-');
+md.core.ruler.push('slugs', st => {
+  const seen = new Map(), t = st.tokens;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i].type !== 'heading_open') continue;
+    const text = (t[i + 1].children || []).filter(c => c.type === 'text' || c.type === 'code_inline').map(c => c.content).join('');
+    let slug = slugify(text);
+    const n = seen.get(slug) || 0;
+    seen.set(slug, n + 1);
+    if (n) slug += '-' + n;
+    t[i].attrSet('data-slug', slug);
+  }
+});
 const fenceDefault = md.renderer.rules.fence;
 md.renderer.rules.fence = (tokens, idx, opts, env, slf) => {
   const tok = tokens[idx], l = tok.attrGet('data-l');
@@ -89,6 +107,28 @@ md.renderer.rules.fence = (tokens, idx, opts, env, slf) => {
 };
 md.renderer.rules.html_block = (tokens, idx) => `<div class="raw" data-l="${tokens[idx].attrGet('data-l')}">${tokens[idx].content}</div>`;
 
+/* Segurança: o HTML embutido passa pelo DOMPurify (sem scripts, eventos, estilos, formulários),
+   e a CSP do app bloqueia scripts inline de qualquer forma. Sem o DOMPurify, o HTML vira texto. */
+const PURIFY = {FORBID_TAGS:['style', 'form', 'input', 'button', 'textarea', 'select', 'link', 'meta', 'base'], FORBID_ATTR:['style']};
+if (!window.DOMPurify) md.set({html:false});
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const decodeSafe = s => { try { return decodeURIComponent(s); } catch { return s; } };
+function fixMedia(root) { // imagens relativas: servidas pelo app (protocolo doc://) a partir da pasta do documento
+  if (!TAURI) return;
+  for (const img of root.querySelectorAll('img[src]')) {
+    const src = img.getAttribute('src');
+    if (!src || SCHEME.test(src) || src.startsWith('//') || src.startsWith('#')) continue;
+    img.setAttribute('src', 'doc://localhost/' + encodeURIComponent(decodeSafe(src.split(/[?#]/)[0])));
+  }
+}
+function renderHtml(src) { // resultado em tpl.content
+  const env = {};
+  let html = md.render(src, env);
+  if (env.html) html = DOMPurify.sanitize(html, PURIFY);
+  tpl.innerHTML = html;
+  fixMedia(tpl.content);
+  return tpl.content;
+}
 const sigOf = n => n.outerHTML.replace(/ data-l="\d+:\d+"/g, '');
 const rangeOf = el => el.dataset.l.split(':').map(Number);
 const topBlocks = () => [...doc.children].filter(n => n.hasAttribute('data-l'));
@@ -245,8 +285,7 @@ function applySource(src, opts = {}) {
   ensureHljs(src);
   const old = topBlocks(), before = new Map();
   for (const b of old) before.set(b, b.getBoundingClientRect().top);
-  tpl.innerHTML = md.render(src);
-  const neu = [...tpl.content.children];
+  const neu = [...renderHtml(src).children];
   for (const n of neu) n._sig = sigOf(n);
   const min = Math.min(old.length, neu.length);
   let p = 0; while (p < min && old[p]._sig === neu[p]._sig) p++;
@@ -586,8 +625,8 @@ doc.addEventListener('click', e => {
   const a = e.target.closest('a');
   if (a) {
     e.preventDefault();
-    if (e.ctrlKey || e.metaKey) window.open(a.href, '_blank', 'noopener');
-    else toast('Ctrl+clique abre o link');
+    if (e.ctrlKey || e.metaKey) { followLink(a.getAttribute('href') || ''); return; }
+    toast('Ctrl+clique abre o link');
   }
   const box = e.target.closest('.task');
   if (box && !state.editing) { toggleTask(box.closest('li[data-l]')); return; }
@@ -627,6 +666,7 @@ function move(dir) {
 }
 document.addEventListener('keydown', e => {
   poke();
+  if (e.defaultPrevented) return; // já tratada (ex.: Esc no CodeMirror fecha o editor; não pode desselecionar também)
   const key = e.key, mod = e.ctrlKey || e.metaKey;
   if (!alertBox.hidden) { if (key === 'Escape') { e.preventDefault(); answerAlert('cancel'); } return; }
   if (!backdrop.hidden) { if (key === 'Escape' || key === '?') { e.preventDefault(); closeDialog(); } return; }
@@ -645,6 +685,7 @@ document.addEventListener('keydown', e => {
     else if (k === 'y') { e.preventDefault(); historyStep(state.redo, state.undo); }
     return;
   }
+  if (e.altKey && !mod && key === 'ArrowLeft') { if (backStack.length) { e.preventDefault(); goBack(); } return; }
   if (e.altKey) return;
   if (key === 'F10') { e.preventDefault(); toggleMenu(); return; }
   if (e.target.closest && e.target.closest('.popover, .find, input, textarea')) return;
@@ -711,7 +752,7 @@ function updateHints() {
     hintsInner.animate([{opacity:0, transform:'translateY(3px)'}, {opacity:1, transform:'none'}], {duration:D(200), easing:EASE_OUT});
   }, () => {});
 }
-function toast(msg, action) {
+function toast(msg, action, ms = 3200) {
   for (const t of toasts.children) t.remove();
   const t = document.createElement('div');
   t.className = 'toast' + (action ? '' : ' plain');
@@ -724,7 +765,7 @@ function toast(msg, action) {
   }
   toasts.appendChild(t);
   if (D(1)) t.animate([{opacity:0, transform:'translateY(14px) scale(.96)'}, {opacity:1, transform:'none'}], {duration:D(340), easing:'cubic-bezier(.34,1.3,.64,1)'});
-  const timer = setTimeout(dismiss, 3200);
+  const timer = setTimeout(dismiss, ms);
   function dismiss() {
     clearTimeout(timer);
     if (!t.isConnected) return;
@@ -890,9 +931,56 @@ async function openFile() {
   const path = await TAURI.dialog.open({multiple:false, directory:false, filters:MD_FILTERS});
   if (path) openPath(path);
 }
-async function openPath(path) {
-  try { loadFile(await TAURI.core.invoke('read_file', {path})); }
-  catch (err) { toast(`Não consegui abrir: ${err}`); }
+async function openPath(path) { // true = abriu
+  try { loadFile(await TAURI.core.invoke('read_file', {path})); return true; }
+  catch (err) { toast(`Não consegui abrir: ${err}`); return false; }
+}
+
+/* ---------------- links ----------------
+   Ctrl+clique: #seção rola até o título; outro .md abre aqui (Alt+← volta); http(s)/mailto abrem no
+   navegador; outros arquivos locais são mostrados na pasta (nunca executados). */
+const backStack = []; // arquivos de onde se chegou seguindo links
+const MD_EXT = /\.(md|markdown|mdown|mkd|mkdn|txt)$/i;
+function goToSlug(hash) {
+  if (!hash) return true;
+  const want = decodeSafe(hash), all = [...doc.querySelectorAll('[data-slug]')];
+  const h = all.find(n => n.dataset.slug === want) || all.find(n => n.dataset.slug === slugify(want));
+  if (!h) { toast(`Seção não encontrada: #${want}`); return false; }
+  select(h, {scroll:false});
+  scrollToY(stageY() + rel(h).top - 24);
+  return true;
+}
+async function goBack() {
+  const p = backStack.pop();
+  if (!p) return;
+  if (!(await guardUnsaved())) { backStack.push(p); return; }
+  await openPath(p);
+}
+async function followLink(href) {
+  if (!href) return;
+  if (href.startsWith('#')) return goToSlug(href.slice(1));
+  if (SCHEME.test(href)) {
+    if (!/^(https?|mailto):/i.test(href)) return toast('Tipo de link não suportado');
+    if (TAURI) TAURI.opener.openUrl(href).catch(err => toast(`Não consegui abrir o link: ${err}`));
+    else window.open(href, '_blank', 'noopener');
+    return;
+  }
+  if (!TAURI) return toast('Links para arquivos só funcionam no app');
+  const i = href.indexOf('#'), hash = i >= 0 ? href.slice(i + 1) : '', ref = decodeSafe((i >= 0 ? href.slice(0, i) : href).split('?')[0]);
+  let path;
+  try { path = await TAURI.core.invoke('resolve_link', {href: ref}); }
+  catch { return toast(`Arquivo não encontrado: ${ref}`); }
+  if (!MD_EXT.test(path)) {
+    TAURI.opener.revealItemInDir(path).then(() => toast('Mostrando o arquivo na pasta'), err => toast(`Não consegui mostrar o arquivo: ${err}`));
+    return;
+  }
+  if (path === current.path) return goToSlug(hash);
+  if (!(await guardUnsaved())) return;
+  const from = current.path;
+  if (!(await openPath(path))) return;
+  if (from) backStack.push(from);
+  if (hash) goToSlug(hash);
+  toast(current.name, {label:'Voltar', fn: goBack});
 }
 function setFileInfo(f) {
   current = {path:f.path, name:f.name};
@@ -918,6 +1006,12 @@ if (TAURI) {
       if (p) guardUnsaved().then(ok => { if (ok) openPath(p); });
     }
   });
+  // O Rust observa a pasta do arquivo aberto e manda o conteúdo novo quando ele muda no disco.
+  TAURI.event.listen('file-changed', ({payload: p}) => {
+    if (p.path !== current.path) return;
+    if (p.removed) toast('O arquivo foi removido ou renomeado no disco', null, 6000);
+    else diskChanged(p.contents);
+  });
   // Vale para o botão, o atalho do compositor (niri, GNOME…) e qualquer outro pedido de fechar.
   win.onCloseRequested(async ev => { if (!(await guardUnsaved())) ev.preventDefault(); });
 } else {
@@ -931,6 +1025,23 @@ if (TAURI) {
     const f = e.dataTransfer.files[0];
     if (f && await guardUnsaved()) loadDocument(await f.text(), f.name, 'arquivo local');
   });
+}
+let onDisk = null; // última versão vista no disco que ainda não foi carregada
+function diskChanged(text) {
+  if (text === state.saved) return; // o próprio salvamento do app
+  if (text === state.src) { state.saved = text; updateDirty(); return; }
+  if (state.src === state.saved && !state.editing) { reloadFrom(text); toast('Atualizado a partir do disco'); return; }
+  onDisk = text; // há alterações locais: não descarta nada sem perguntar
+  toast('O arquivo mudou no disco', {label:'Recarregar', fn: () => onDisk != null && reloadFrom(onDisk)}, 10000);
+}
+function reloadFrom(text) { // entra no histórico: Ctrl+Z volta para a versão anterior
+  onDisk = null;
+  if (state.editing) closeEditor();
+  const sel = state.sel && state.sel.isConnected ? state.sel : null, line = sel ? rangeOf(sel)[0] : null, tag = sel && sel.tagName;
+  const res = commitSource(text, {crossfade:true});
+  state.saved = text; updateDirty();
+  if (sel && !sel.isConnected) select(findByLine(line, tag), {scroll:false});
+  if (res) flash(res.added.slice(0, 40), 60);
 }
 async function save() { // true = salvo (ou nada a salvar); false = cancelado ou erro
   if (state.editing) closeEditor();
@@ -964,7 +1075,7 @@ function loadDocument(text, name, path) {
   state.src = state.saved = text;
   state.undo = []; state.redo = [];
   ensureHljs(text);
-  doc.innerHTML = md.render(text);
+  doc.replaceChildren(renderHtml(text));
   for (const n of topBlocks()) n._sig = sigOf(n);
   select(null);
   state.lastSel = null;

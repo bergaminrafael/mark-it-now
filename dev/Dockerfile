@@ -29,3 +29,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends xdg-dbus-proxy 
  && mkdir -p /run/dbus-proxy && chown "$UID:$GID" /run/dbus-proxy
 USER dev
 WORKDIR /work
+# testes de interface (dev/e2e): WebKitWebDriver, display virtual (Xvfb) e tauri-driver.
+# No 26.04 o pacote webkit2gtk-driver virou webkitgtk-webdriver. Camada no fim para não invalidar o cache.
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends webkitgtk-webdriver xvfb xauth \
+ && rm -rf /var/lib/apt/lists/*
+USER dev
+# compila fora de /home/dev/target (volume) e descarta o cache do registro: só o binário fica na imagem
+RUN CARGO_TARGET_DIR=/tmp/tauri-driver cargo install tauri-driver --locked \
+ && rm -rf /tmp/tauri-driver /home/dev/.cargo/registry/*

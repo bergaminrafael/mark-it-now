@@ -1,8 +1,8 @@
 // markdown-it com mapa de linhas (data-l="início:fim" em cada bloco), tarefas, âncoras e HTML sanitizado.
-import {TAURI} from './dom.js';
+// Não toca no DOM ao ser importado (os testes de unidade usam o `md` no Node).
 import {esc, slugify, SCHEME, decodeSafe} from './text.js';
 
-const tpl = document.createElement('template');
+let tpl = null;
 
 /** null se o markdown-it não carregou (o main.js mostra o erro). */
 export const md = window.markdownit ? window.markdownit({
@@ -67,7 +67,7 @@ if (md) {
 const PURIFY = {FORBID_TAGS:['style', 'form', 'input', 'button', 'textarea', 'select', 'link', 'meta', 'base'], FORBID_ATTR:['style']};
 
 function fixMedia(root) { // imagens relativas: servidas pelo app (protocolo doc://) a partir da pasta do documento
-  if (!TAURI) return;
+  if (!window.__TAURI__) return;
   for (const img of root.querySelectorAll('img[src]')) {
     const src = img.getAttribute('src');
     if (!src || SCHEME.test(src) || src.startsWith('//') || src.startsWith('#')) continue;
@@ -80,6 +80,7 @@ export function renderHtml(src) {
   const env = {};
   let html = md.render(src, env);
   if (env.html) html = DOMPurify.sanitize(html, PURIFY);
+  tpl = tpl || document.createElement('template');
   tpl.innerHTML = html;
   fixMedia(tpl.content);
   return tpl.content;

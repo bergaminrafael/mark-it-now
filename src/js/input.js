@@ -10,7 +10,7 @@ import {findKey} from './find.js';
 import {openFile, save} from './files.js';
 import {followLink, goBack, canGoBack} from './links.js';
 import {closeMenu, toggleMenu} from './menu.js';
-import {toast, poke, openDialog, closeDialog, answerAlert} from './ui.js';
+import {toast, poke, openDialog, closeDialog, dialogOpen, answerAlert} from './ui.js';
 
 function toggleTask(li) { // [ ] ↔ [x] no markdown
   const [s] = rangeOf(li);
@@ -66,8 +66,8 @@ document.addEventListener('keydown', e => {
   poke();
   if (e.defaultPrevented) return; // já tratada (ex.: Esc no CodeMirror fecha o editor; não pode desselecionar também)
   const key = e.key, mod = e.ctrlKey || e.metaKey;
-  if (!alertBox.hidden) { if (key === 'Escape') { e.preventDefault(); answerAlert('cancel'); } return; }
-  if (!backdrop.hidden) { if (key === 'Escape' || key === '?') { e.preventDefault(); closeDialog(); } return; }
+  if (dialogOpen(alertBox)) { if (key === 'Escape') { e.preventDefault(); answerAlert('cancel'); } return; }
+  if (dialogOpen(backdrop)) { if (key === 'Escape' || key === '?') { e.preventDefault(); closeDialog(); } return; }
   if (!menu.hidden && (key === 'Escape' || key === 'F10')) { e.preventDefault(); closeMenu(); btnMenu.focus(); return; }
   if (findKey(e, mod)) return;
   if (state.editing) { // dentro do editor, o CodeMirror cuida das teclas (Esc e Ctrl+Enter aplicam)

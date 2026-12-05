@@ -58,8 +58,11 @@ export function toast(msg, action, ms = 3200) {
 }
 
 /* ---------------- diálogos ---------------- */
+/** Aberto e não fechando: durante a animação de saída o teclado já volta para o documento. */
+export const dialogOpen = (bd = backdrop) => !bd.hidden && !bd.dataset.closing;
 export function openDialog(bd = backdrop) {
   bd.getAnimations({subtree:true}).forEach(x => x.cancel());
+  delete bd.dataset.closing;
   bd.hidden = false;
   if (!D(1)) return;
   bd.animate([{opacity:0}, {opacity:1}], {duration:D(200)});
@@ -67,9 +70,11 @@ export function openDialog(bd = backdrop) {
 }
 export function closeDialog(bd = backdrop) {
   if (!D(1)) { bd.hidden = true; return; }
+  bd.dataset.closing = '1';
   bd.firstElementChild.animate([{opacity:1}, {opacity:0, transform:'scale(.97)'}], {duration:D(140), easing:EASE_IN, fill:'forwards'});
   bd.animate([{opacity:1}, {opacity:0}], {duration:D(160), fill:'forwards'}).finished.then(() => {
     bd.hidden = true;
+    delete bd.dataset.closing;
     bd.getAnimations({subtree:true}).forEach(x => x.cancel());
   }, () => {});
 }

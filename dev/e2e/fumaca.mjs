@@ -215,6 +215,37 @@ test('links: âncora, outro .md com seção, Alt+← volta, inexistente', LINKS,
   info(`inexistente: "${t}"`);
 });
 
+test('alterações não salvas: pergunta antes de trocar de arquivo', LINKS, async s => {
+  const arquivo = () => s.exec(() => document.getElementById('fileName').textContent);
+  const sujo = () => s.exec(() => __proto.state.src !== __proto.state.saved);
+  await s.exec(() => __proto.select(document.querySelector('#doc > p')));
+  await s.press('Enter');
+  await s.waitFor(() => __proto.state.editing, {timeout: 8000, msg: 'abrir o editor'});
+  await s.type(' Editado.');
+  await s.press('Escape');
+  await s.waitFor(() => !__proto.state.editing && __proto.state.src.includes('Editado.'), {msg: 'aplicar a edição'});
+
+  ok(await ctrlClick(s, 'Outro arquivo'), 'link outro.md não encontrado');
+  const corpo = await s.waitFor(() => !document.getElementById('alert').hidden && document.getElementById('alertBody').textContent,
+    {msg: 'diálogo de alterações não salvas'});
+  ok(corpo.includes('README.md'), `texto do diálogo: ${corpo}`);
+  await shot(s, 'nao-salvo.png');
+  await s.press('Escape');
+  await s.waitFor(() => document.getElementById('alert').hidden, {msg: 'Esc cancelar'});
+  ok(await arquivo() === 'README.md' && await sujo(), 'cancelar deveria manter o arquivo e as alterações');
+  info('Esc: cancelou, alterações mantidas');
+
+  ok(await ctrlClick(s, 'Outro arquivo'), 'link outro.md não encontrado');
+  await s.waitFor(() => !document.getElementById('alert').hidden, {msg: 'diálogo de novo'});
+  await s.exec(() => document.querySelector('#alert [data-r=discard]').click());
+  await s.waitFor(() => document.getElementById('fileName').textContent === 'outro.md', {timeout: 5000, msg: '"Descartar" abrir outro.md'});
+  ok(!(await sujo()), 'outro.md não deveria abrir sujo');
+  await s.press('Alt+ArrowLeft');
+  await s.waitFor(() => document.getElementById('fileName').textContent === 'README.md', {timeout: 5000, msg: 'voltar ao README'});
+  ok(!(await s.exec(() => __proto.state.src.includes('Editado.'))), 'a alteração descartada não deveria voltar');
+  info('Descartar: abriu outro.md; ao voltar, o README está como no disco');
+});
+
 test('a janela nunca navega para fora do app', LINKS, async s => {
   const antes = await s.exec(() => location.href);
   ok(await ctrlClick(s, 'Site do GNOME'), 'link externo não encontrado'); // vai para o opener (navegador do sistema)

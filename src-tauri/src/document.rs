@@ -157,3 +157,101 @@ fn watch<R: Runtime>(app: &AppHandle<R>, file: &Path) -> notify::Result<Recommen
     });
     Ok(watcher)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    /// Pasta temporária com um "repositório" (com .git), um documento, imagens e um segredo fora da raiz.
+    ///   <tmp>/repo/.git/  repo/img/raiz.png  repo/docs/doc.md  repo/docs/local.svg  repo/docs/script.sh
+    ///   repo/docs/atalho.png -> ../../fora/segredo.png      <tmp>/fora/segredo.png
+    struct Cenario {
+        base: PathBuf,
+        doc: PathBuf,
+        root: PathBuf,
+    }
+    impl Cenario {
+        fn novo(nome: &str) -> Self {
+            let base = std::env::temp_dir().join(format!("mark-it-now-teste-{}-{nome}", std::process::id()));
+            let _ = fs::remove_dir_all(&base);
+            let repo = base.join("repo");
+            for d in [".git", "img", "docs"] {
+                fs::create_dir_all(repo.join(d)).unwrap();
+            }
+            fs::create_dir_all(base.join("fora")).unwrap();
+            fs::write(repo.join("img/raiz.png"), b"png-raiz").unwrap();
+            fs::write(repo.join("docs/doc.md"), "# doc").unwrap();
+            fs::write(repo.join("docs/local.svg"), "<svg/>").unwrap();
+            fs::write(repo.join("docs/script.sh"), "echo oi").unwrap();
+            fs::write(base.join("fora/segredo.png"), b"segredo").unwrap();
+            symlink("../../fora/segredo.png", repo.join("docs/atalho.png")).unwrap();
+            let doc = fs::canonicalize(repo.join("docs/doc.md")).unwrap();
+            let root = root_of(&doc);
+            Cenario { base, doc, root }
+        }
+        fn get(&self, uri_path: &str) -> Response<Vec<u8>> {
+            serve(Some(self.doc.clone()), Some(self.root.clone()), uri_path)
+        }
+    }
+    impl Drop for Cenario {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.base);
+        }
+    }
+
+    #[test]
+    fn raiz_e_o_repositorio_git_ou_a_pasta_do_arquivo() {
+        let c = Cenario::novo("raiz");
+        assert_eq!(c.root, fs::canonicalize(c.base.join("repo")).unwrap());
+        let solto = fs::canonicalize(c.base.join("fora/segredo.png")).unwrap();
+        assert_eq!(root_of(&solto), fs::canonicalize(c.base.join("fora")).unwrap());
+    }
+
+    #[test]
+    fn serve_imagens_relativas_e_a_partir_da_raiz() {
+        let c = Cenario::novo("serve");
+        for p in ["/local.svg", "/..%2Fimg%2Fraiz.png", "/%2Fimg%2Fraiz.png"] {
+            let r = c.get(p);
+            assert_eq!(r.status(), StatusCode::OK, "{p}");
+        }
+        let r = c.get("/local.svg");
+        assert_eq!(r.headers()["Content-Type"], "image/svg+xml");
+        assert_eq!(r.body(), b"<svg/>");
+        assert_eq!(c.get("/..%2Fimg%2Fraiz.png").body(), b"png-raiz");
+    }
+
+    #[test]
+    fn recusa_o_que_sai_da_raiz() {
+        let c = Cenario::novo("fora");
+        let segredo = fs::canonicalize(c.base.join("fora/segredo.png")).unwrap();
+        let absoluto = format!("/{}", percent_encoding::utf8_percent_encode(&segredo.to_string_lossy(), percent_encoding::NON_ALPHANUMERIC));
+        for p in ["/..%2F..%2Ffora%2Fsegredo.png", "/../../fora/segredo.png", "/atalho.png", absoluto.as_str()] {
+            assert_eq!(c.get(p).status(), StatusCode::FORBIDDEN, "{p}");
+        }
+    }
+
+    #[test]
+    fn so_serve_imagens() {
+        let c = Cenario::novo("tipos");
+        assert_eq!(c.get("/script.sh").status(), StatusCode::FORBIDDEN);
+        assert_eq!(c.get("/doc.md").status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn erros_de_entrada() {
+        let c = Cenario::novo("erros");
+        assert_eq!(c.get("/nao-existe.png").status(), StatusCode::NOT_FOUND);
+        assert_eq!(c.get("/%FF.png").status(), StatusCode::BAD_REQUEST);
+        assert_eq!(serve(None, None, "/local.svg").status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn links_resolvem_para_arquivos_existentes() {
+        let c = Cenario::novo("links");
+        let repo = fs::canonicalize(c.base.join("repo")).unwrap();
+        assert_eq!(resolve_ref(&c.doc, &c.root, "script.sh"), Some(repo.join("docs/script.sh")));
+        assert_eq!(resolve_ref(&c.doc, &c.root, "/img/raiz.png"), Some(repo.join("img/raiz.png")));
+        assert_eq!(resolve_ref(&c.doc, &c.root, "sumiu.md"), None);
+    }
+}

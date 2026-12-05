@@ -7,14 +7,15 @@ cd "$(dirname "$0")/.."
 IMG=${MARK_IT_NOW_IMG:-mark-it-now-dev}
 [ "$IMG" = mark-it-now-dev ] && docker build -q -t "$IMG" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" dev >/dev/null
 
-args=(--rm --init
-  -v "$PWD":/work -w /work
-  -v mark-it-now-cargo:/home/dev/.cargo/registry
-  -v mark-it-now-target:/home/dev/target
-  -v mark-it-now-npm:/home/dev/.npm
-  --shm-size 1g
-  --label mark-it-now=dev
-)
+args=(--rm --init -v "$PWD":/work -w /work --shm-size 1g --label mark-it-now=dev)
+# caches de cargo/npm e a pasta target: volumes do Docker; com MARK_IT_NOW_CACHE, pastas comuns
+# (o CI usa isso para guardar os caches entre execuções)
+if [ -n "${MARK_IT_NOW_CACHE:-}" ]; then
+  mkdir -p "$MARK_IT_NOW_CACHE"/{cargo,target,npm}
+  args+=(-v "$MARK_IT_NOW_CACHE/cargo:/home/dev/.cargo/registry" -v "$MARK_IT_NOW_CACHE/target:/home/dev/target" -v "$MARK_IT_NOW_CACHE/npm:/home/dev/.npm")
+else
+  args+=(-v mark-it-now-cargo:/home/dev/.cargo/registry -v mark-it-now-target:/home/dev/target -v mark-it-now-npm:/home/dev/.npm)
+fi
 [ -t 0 ] && args+=(-it)
 # GPU
 if [ -d /dev/dri ]; then

@@ -1,0 +1,76 @@
+# Testes de unidade (JS e Rust) e de interface (WebKitGTK num display virtual), no mesmo container
+# do desenvolvimento (dev/Dockerfile, Ubuntu 26.04). Também é chamado pelo workflow de release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MARK_IT_NOW_IMG: mark-it-now-ci # o dev/run.sh usa esta imagem em vez de construir a sua
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Preparar
+        id: prep
+        run: |
+          echo "uid=$(id -u)" >> "$GITHUB_OUTPUT"
+          echo "gid=$(id -g)" >> "$GITHUB_OUTPUT"
+          # caches de cargo/npm e a pasta target em pastas comuns, guardadas pelo actions/cache
+          echo "MARK_IT_NOW_CACHE=$RUNNER_TEMP/cache" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Imagem do container
+        uses: docker/build-push-action@v7
+        with:
+          context: dev
+          load: true
+          tags: mark-it-now-ci
+          build-args: |
+            UID=${{ steps.prep.outputs.uid }}
+            GID=${{ steps.prep.outputs.gid }}
+          cache-from: type=gha,scope=imagem-dev
+          cache-to: type=gha,scope=imagem-dev,mode=max
+
+      - name: Cache de cargo, npm e compilação
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ runner.temp }}/cache/cargo
+            ${{ runner.temp }}/cache/npm
+            ${{ runner.temp }}/cache/target/e2e
+          key: testes-${{ hashFiles('src-tauri/Cargo.lock', 'package-lock.json', 'dev/Dockerfile') }}
+          restore-keys: testes-
+
+      - name: Testes de unidade (JS)
+        run: dev/check.sh unit
+
+      - name: Testes de unidade (Rust)
+        run: dev/check.sh rust
+
+      - name: Testes de interface
+        run: dev/check.sh e2e
+
+      - name: Screenshots e logs dos testes de interface
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ github.run_attempt }}
+          path: dev/e2e/out/
+          retention-days: 7
+          if-no-files-found: ignore

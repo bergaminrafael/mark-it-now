@@ -1,6 +1,6 @@
 [package]
 name = "mark-it-now"
-version = "0.9.0"
+version = "0.9.1"
 description = "Leitor de markdown com edição por bloco"
 authors = []
 edition = "2024"

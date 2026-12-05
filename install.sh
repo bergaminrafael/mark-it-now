@@ -35,7 +35,7 @@ main() {
   trap 'rm -rf "$tmp"' EXIT
   chmod 755 "$tmp" # o apt lê o .deb com o usuário _apt
 
-  curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "não achei a release ($tag) em github.com/$REPO/releases"
+  curl -fsL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "não achei a release ($tag) em github.com/$REPO/releases"
   deb=$(grep -o 'mark-it-now_[0-9][^ ]*_amd64\.deb' "$tmp/SHA256SUMS" | head -n 1)
   [ -n "$deb" ] || die "a release não tem o .deb para amd64"
   nova=${deb#mark-it-now_}

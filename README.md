@@ -16,7 +16,8 @@ ocorrências realçadas no texto formatado.
 - **HTML embutido** é sanitizado (DOMPurify) e a CSP do app bloqueia scripts: abrir um `.md` qualquer não
   executa nada.
 
-Stack: Tauri 2 (Rust) + WebKitGTK; interface em HTML/CSS/JS puro (`src/`), markdown-it, highlight.js,
+Stack: Tauri 2 (Rust) + WebKitGTK; interface em HTML/CSS/JS puro (`src/`, módulos ES em `src/js/`, sem etapa
+de build; o mapa dos módulos está no topo de `src/main.js`), markdown-it, highlight.js,
 DOMPurify e CodeMirror 6 no mini editor. highlight.js e CodeMirror são carregados sob demanda; o CodeMirror
 é empacotado com esbuild a partir de `lib/codemirror-entry.js` (`npm run vendor`, que roda no `npm install`).
 

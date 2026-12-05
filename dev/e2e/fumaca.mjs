@@ -289,6 +289,58 @@ test('arquivo mudou no disco: recarrega sozinho; com alterações, pergunta', DI
   info('Ctrl+Z voltou à versão local');
 });
 
+test('menu, tema, tarefas, substituir e desfazer', path.join(FIX, 'interacao.md'), async s => {
+  const src = () => s.exec(() => __proto.state.src);
+  // menu: F10 abre; estilo escuro e tema "Livro" aplicam; Esc fecha
+  await s.press('F10');
+  await s.waitFor(() => !document.getElementById('menu').hidden, {msg: 'F10 abrir o menu'});
+  await s.exec(() => document.querySelector('#menu [data-scheme=dark]').click());
+  await s.waitFor(() => document.documentElement.classList.contains('dark'), {msg: 'estilo escuro'});
+  await s.exec(() => document.querySelector('#menu [data-doc=livro]').click());
+  await s.waitFor(() => document.documentElement.dataset.doc === 'livro', {msg: 'tema do documento "Livro"'});
+  await shot(s, 'menu-escuro-livro.png');
+  await s.press('Escape');
+  await s.waitFor(() => document.getElementById('menu').hidden, {msg: 'Esc fechar o menu'});
+  // volta ao padrão: as preferências ficam no localStorage e valeriam para os próximos testes
+  await s.exec(() => { document.querySelector('#menu [data-scheme=system]').click(); document.querySelector('#menu [data-doc=adwaita]').click(); });
+  await s.waitFor(() => document.documentElement.dataset.doc === 'adwaita', {msg: 'voltar ao tema padrão'});
+  info('menu: escuro e "Livro" aplicados e desfeitos');
+
+  // tarefa: clique marca no markdown; Ctrl+Z desfaz, Ctrl+Shift+Z refaz
+  await s.exec(() => document.querySelector('#doc .task:not(.done)').click());
+  await s.waitFor(() => __proto.state.src.includes('- [x] primeira tarefa'), {msg: 'clique marcar a tarefa'});
+  await s.press('Ctrl+Z');
+  await s.waitFor(() => __proto.state.src.includes('- [ ] primeira tarefa'), {msg: 'Ctrl+Z desmarcar'});
+  await s.press('Ctrl+Shift+Z');
+  await s.waitFor(() => __proto.state.src.includes('- [x] primeira tarefa'), {msg: 'Ctrl+Shift+Z marcar de novo'});
+  await s.press('Ctrl+Z');
+  info('tarefa: marcar, desfazer, refazer');
+
+  // substituir todas (Ctrl+H, Ctrl+Enter) e "Desfazer" no toast
+  await s.press('Ctrl+H');
+  await s.waitFor(() => document.activeElement?.id === 'findInput', {msg: 'Ctrl+H com foco na busca'});
+  await s.type('gato');
+  await s.waitFor(() => / de 2$/.test(document.getElementById('findCount').textContent), {msg: 'achar 2 ocorrências'});
+  await s.exec(() => document.getElementById('replaceInput').focus());
+  await s.type('cão');
+  await s.press('Ctrl+Enter');
+  await s.waitFor(() => !__proto.state.src.includes('gato') && (__proto.state.src.match(/cão/g) || []).length === 2, {msg: 'substituir todas'});
+  const t = await s.waitFor(() => document.querySelector('.toast span')?.textContent, {msg: 'toast da substituição'});
+  ok(t === '2 ocorrências substituídas', `toast: ${JSON.stringify(t)}`);
+  ok(await s.exec(() => document.getElementById('dirty').classList.contains('on')), 'documento deveria ficar marcado como alterado');
+  await s.exec(() => document.querySelector('.toast button').click());
+  await s.waitFor(() => (__proto.state.src.match(/gato/g) || []).length === 2, {msg: '"Desfazer" no toast'});
+  ok(await src() === await s.exec(() => __proto.state.saved), 'depois de desfazer, o texto deveria voltar ao do disco');
+  info(`substituir todas: "${t}"; Desfazer voltou ao original`);
+  await s.press('Escape');
+
+  // diálogo de atalhos: ? abre, Esc fecha
+  await s.press('?');
+  await s.waitFor(() => !document.getElementById('backdrop').hidden, {msg: '? abrir os atalhos'});
+  await s.press('Escape');
+  await s.waitFor(() => document.getElementById('backdrop').hidden, {msg: 'Esc fechar os atalhos'});
+});
+
 /* ---- execução ---- */
 await mkdir(OUT, {recursive: true});
 await waitForDriver(DRIVER);

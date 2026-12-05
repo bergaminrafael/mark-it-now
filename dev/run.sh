@@ -28,9 +28,26 @@ fi
 # Fontes do host (somente leitura)
 args+=(-v /usr/share/fonts:/usr/share/fonts/host:ro)
 [ -d "$HOME/.local/share/fonts" ] && args+=(-v "$HOME/.local/share/fonts:/usr/local/share/fonts/host-user:ro")
-# Barramento D-Bus da sessão: só com LEITOR_DBUS=1 (necessário para ler tema/cor de destaque pelo portal)
-if [ "${LEITOR_DBUS:-0}" = 1 ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
-  args+=(-e DBUS_SESSION_BUS_ADDRESS=unix:path=/run/xdg/bus -v "$XDG_RUNTIME_DIR/bus:/run/xdg/bus")
+# Portal XDG (tema, cor de destaque, fontes) por um proxy D-Bus filtrado, como no Flatpak:
+# o container só enxerga as configurações do portal, não o resto da sessão (chaveiro etc.).
+# O proxy roda num container próprio (leitor-md-dbus) que fica ativo entre execuções; só ele
+# fica sem o perfil AppArmor do Docker (a sessão D-Bus do Ubuntu recusa processos com esse perfil).
+# LEITOR_PORTAL=0 desliga.
+if [ "${LEITOR_PORTAL:-1}" = 1 ] && [ -S "${XDG_RUNTIME_DIR:-}/bus" ]; then
+  PROXY=leitor-md-dbus
+  if [ -z "$(docker ps -q -f name="^${PROXY}\$")" ]; then
+    docker rm -f "$PROXY" >/dev/null 2>&1 || true
+    docker run -d --rm --init --name "$PROXY" --label leitor-md=dbus \
+      --security-opt apparmor=unconfined \
+      -v "$XDG_RUNTIME_DIR/bus:/run/host-bus" -v leitor-md-dbus:/run/dbus-proxy "$IMG" \
+      sh -c 'rm -f /run/dbus-proxy/bus; exec xdg-dbus-proxy unix:path=/run/host-bus /run/dbus-proxy/bus --filter \
+        --see=org.freedesktop.portal.Desktop \
+        --call="org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.*@/org/freedesktop/portal/desktop" \
+        --call="org.freedesktop.portal.Desktop=org.freedesktop.DBus.Properties.*@/org/freedesktop/portal/desktop" \
+        --broadcast="org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.SettingChanged@/org/freedesktop/portal/desktop"' >/dev/null
+    for _ in $(seq 50); do docker exec "$PROXY" test -S /run/dbus-proxy/bus 2>/dev/null && break; sleep 0.1; done
+  fi
+  args+=(-v leitor-md-dbus:/run/dbus-proxy -e DBUS_SESSION_BUS_ADDRESS=unix:path=/run/dbus-proxy/bus)
 fi
 
 exec docker run "${args[@]}" "$IMG" "${@:-bash}"

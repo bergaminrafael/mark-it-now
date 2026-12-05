@@ -22,4 +22,10 @@ ENV PATH=/home/dev/.cargo/bin:$PATH \
     NO_AT_BRIDGE=1
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable \
  && mkdir -p /home/dev/target /home/dev/.npm /home/dev/.cargo/registry
+# proxy D-Bus filtrado (o mesmo do Flatpak) para o app ler só as configurações do portal
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends xdg-dbus-proxy \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /run/dbus-proxy && chown "$UID:$GID" /run/dbus-proxy
+USER dev
 WORKDIR /work

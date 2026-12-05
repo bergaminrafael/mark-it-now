@@ -1,3 +1,5 @@
+mod appearance;
+
 use serde::Serialize;
 use std::fs;
 use std::io::Write;
@@ -98,19 +100,20 @@ fn tune_webkit(wv: tauri::webview::PlatformWebview) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .setup(|_app| {
+        .setup(|app| {
             #[cfg(target_os = "linux")]
             {
                 use tauri::Manager;
-                if let Some(w) = _app.get_webview_window("main") {
+                if let Some(w) = app.get_webview_window("main") {
                     w.with_webview(tune_webkit)?;
                 }
             }
+            appearance::start(app.handle());
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![read_file, initial_file, save_file])
+        .invoke_handler(tauri::generate_handler![read_file, initial_file, save_file, appearance::get_appearance])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o app");
 }

@@ -22,6 +22,27 @@ dev/run.sh env WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev   # sem o cami
 
 O container monta só esta pasta (em `/work`), o socket Wayland, a GPU (`/dev/dri`) e as fontes do
 host (somente leitura). Caches de cargo/npm e a pasta `target` ficam em volumes do Docker
-(`leitor-md-*`). Para remover tudo: `docker rmi leitor-md-dev && docker volume rm leitor-md-cargo leitor-md-target leitor-md-npm`.
+(`leitor-md-*`). Arquivos fora desta pasta não são visíveis para o app dentro do container.
 
-Arquivos fora desta pasta não são visíveis para o app dentro do container.
+### Aparência do sistema (portal XDG)
+
+O app segue tema claro/escuro, cor de destaque, alto contraste, fontes (interface, monoespaçada e
+documento) e a ordem dos botões da janela (`button-layout`), lendo o portal
+`org.freedesktop.portal.Settings` — funciona no GNOME e em compositores como o niri com
+xdg-desktop-portal-gnome/gtk. Mudanças no sistema aparecem com o app aberto.
+
+No container, o acesso ao D-Bus da sessão passa por um `xdg-dbus-proxy` (o mesmo filtro do Flatpak)
+num container auxiliar, `leitor-md-dbus`, que só deixa passar a leitura de configurações do portal: o
+chaveiro, as notificações e o resto da sessão ficam invisíveis. Só esse container auxiliar roda sem o
+perfil AppArmor do Docker, porque a sessão D-Bus do Ubuntu recusa processos com esse perfil.
+
+- `LEITOR_PORTAL=0 dev/run.sh …` — roda sem acesso ao portal (aparência padrão)
+- `LEITOR_DEBUG=1` — o app imprime a aparência lida do sistema
+
+### Limpeza
+
+```sh
+docker rm -f leitor-md-dbus
+docker rmi leitor-md-dev
+docker volume rm leitor-md-cargo leitor-md-target leitor-md-npm leitor-md-dbus
+```

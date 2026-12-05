@@ -4,14 +4,15 @@ const $ = id => document.getElementById(id);
 const root = document.documentElement;
 const TAURI = window.__TAURI__;
 if (TAURI || location.protocol === 'file:' || location.hash === '#app') root.classList.add('standalone');
-if (TAURI) root.classList.add('tauri');
+if (TAURI) root.classList.add('tauri', 'booting');
+const win = TAURI ? TAURI.window.getCurrentWindow() : null;
 
 const EASE_OUT = 'cubic-bezier(.16,1,.3,1)';
 const EASE_IN = 'cubic-bezier(.4,0,1,1)';
 const mqReduce = matchMedia('(prefers-reduced-motion: reduce)');
 const mqDark = matchMedia('(prefers-color-scheme: dark)');
 const ACCENTS = {blue:'#3584e4',teal:'#2190a4',green:'#3a944a',yellow:'#c88800',orange:'#ed5b00',red:'#e62d42',pink:'#d56199',purple:'#9141ac',slate:'#6f8396'};
-const ACCENT_NAMES = {blue:'Azul',teal:'Verde-azulado',green:'Verde',yellow:'Amarelo',orange:'Laranja',red:'Vermelho',pink:'Rosa',purple:'Roxo',slate:'Ardósia'};
+const ACCENT_NAMES = {system:'Cor de destaque do sistema',blue:'Azul',teal:'Verde-azulado',green:'Verde',yellow:'Amarelo',orange:'Laranja',red:'Vermelho',pink:'Rosa',purple:'Roxo',slate:'Ardósia'};
 const DOC_THEMES = [['adwaita','Adwaita'],['livro','Livro (serifa)'],['grafite','Grafite (compacto)']];
 const TOGGLES = [
   ['floating','Editor flutuante','Desligado: abre no fluxo e empurra o texto'],
@@ -23,8 +24,12 @@ const TRANSPARENT = new Set(['THEAD','TBODY']);
 const CHECK_SVG = '<svg class="check" viewBox="0 0 16 16"><path d="M6.2 11.6 2.6 8l1.1-1.1 2.5 2.5 6.1-6.1 1.1 1.1z"/></svg>';
 
 const prefs = (() => {
-  const d = {scheme:'system',accent:'blue',doc:'adwaita',floating:true,live:true,dim:true,slow:false};
-  try { return {...d, ...JSON.parse(localStorage.getItem('mdproto.prefs') || '{}')}; } catch { return d; }
+  const d = {v:2,scheme:'system',accent:'system',doc:'adwaita',floating:true,live:true,dim:true,slow:false};
+  try {
+    const saved = JSON.parse(localStorage.getItem('mdproto.prefs') || '{}');
+    if (!saved.v) delete saved.accent; // v1 não tinha "cor do sistema": passa a seguir o sistema
+    return {...d, ...saved, v:2};
+  } catch { return d; }
 })();
 const savePrefs = () => { try { localStorage.setItem('mdproto.prefs', JSON.stringify(prefs)); } catch {} };
 const speed = () => mqReduce.matches ? 0 : (prefs.slow ? 5 : 1);
@@ -701,7 +706,7 @@ function toast(msg, action) {
 menu.innerHTML = `
   <div class="arrow"></div>
   <div class="styles">${['system','light','dark'].map(m => `<button class="style-btn ${m}" data-scheme="${m}" title="${{system:'Seguir o sistema',light:'Claro',dark:'Escuro'}[m]}"></button>`).join('')}</div>
-  <div class="accents">${Object.entries(ACCENTS).map(([key, c]) => `<button class="accent-dot" style="--c:${c}" data-accent="${key}" title="${ACCENT_NAMES[key]}"></button>`).join('')}</div>
+  <div class="accents"><button class="accent-dot system" data-accent="system" title="${ACCENT_NAMES.system}"></button>${Object.entries(ACCENTS).map(([key, c]) => `<button class="accent-dot" style="--c:${c}" data-accent="${key}" title="${ACCENT_NAMES[key]}"></button>`).join('')}</div>
   <div class="menu-sep"></div>
   <div class="menu-label">Tema do documento</div>
   ${DOC_THEMES.map(([key, label]) => `<button class="menu-item" data-doc="${key}"><span>${label}</span>${CHECK_SVG}</button>`).join('')}
@@ -714,6 +719,9 @@ menu.innerHTML = `
 function refreshMenu() {
   for (const b of menu.querySelectorAll('[data-scheme]')) b.classList.toggle('sel', b.dataset.scheme === prefs.scheme);
   for (const b of menu.querySelectorAll('[data-accent]')) b.classList.toggle('sel', b.dataset.accent === prefs.accent);
+  const sysDot = menu.querySelector('.accent-dot.system');
+  sysDot.classList.toggle('has-color', !!(sys && sys.accent));
+  if (sys && sys.accent) sysDot.style.setProperty('--c', sys.accent);
   for (const b of menu.querySelectorAll('[data-doc]')) b.classList.toggle('sel', b.dataset.doc === prefs.doc);
   for (const b of menu.querySelectorAll('[data-toggle]')) b.classList.toggle('on', !!prefs[b.dataset.toggle]);
 }
@@ -739,16 +747,21 @@ function closeMenu() {
 }
 const toggleMenu = () => menu.hidden ? openMenu() : closeMenu();
 btnMenu.addEventListener('click', toggleMenu);
+// "Sistema" = o que o portal XDG informa (no app); fora dele, prefers-color-scheme do navegador.
+const systemDark = () => sys ? sys.colorScheme === 'dark' : mqDark.matches;
+const wantsDark = () => prefs.scheme === 'dark' || (prefs.scheme === 'system' && systemDark());
 function applyScheme() {
-  const dark = prefs.scheme === 'dark' || (prefs.scheme === 'system' && mqDark.matches);
-  root.classList.toggle('dark', dark);
+  root.classList.toggle('dark', wantsDark());
+  root.classList.toggle('hc', !!(sys && sys.highContrast));
 }
-mqDark.addEventListener('change', () => { if (prefs.scheme === 'system') applyScheme(); });
+mqDark.addEventListener('change', () => { if (prefs.scheme === 'system' && !sys) applyScheme(); });
+const accentColor = () => prefs.accent === 'system' ? ((sys && sys.accent) || ACCENTS.blue) : (ACCENTS[prefs.accent] || ACCENTS.blue);
+const applyAccent = () => root.style.setProperty('--accent', accentColor());
 function setScheme(mode, origin) {
   if (prefs.scheme === mode) return;
   const wasDark = root.classList.contains('dark');
   prefs.scheme = mode; savePrefs();
-  const willDark = mode === 'dark' || (mode === 'system' && mqDark.matches);
+  const willDark = mode === 'dark' || (mode === 'system' && systemDark());
   const run = () => { applyScheme(); refreshMenu(); };
   if (wasDark === willDark || !document.startViewTransition || !D(1)) return run();
   const r = origin.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
@@ -763,7 +776,7 @@ function setScheme(mode, origin) {
 }
 function setAccent(key) {
   prefs.accent = key; savePrefs();
-  root.style.setProperty('--accent', ACCENTS[key]);
+  applyAccent();
   refreshMenu();
 }
 function setDocTheme(key) {
@@ -871,8 +884,6 @@ if (TAURI) {
       if (p) guardUnsaved().then(ok => { if (ok) openPath(p); });
     }
   });
-  const win = TAURI.window.getCurrentWindow();
-  $('btnClose').addEventListener('click', () => win.close());
   // Vale para o botão, o atalho do compositor (niri, GNOME…) e qualquer outro pedido de fechar.
   win.onCloseRequested(async ev => { if (!(await guardUnsaved())) ev.preventDefault(); });
 } else {
@@ -930,6 +941,54 @@ function loadDocument(text, name, path) {
     n.animate([{opacity:0, transform:'translateY(10px)'}, {opacity:1, transform:'none'}], {duration:D(460), delay:D(i * 24), easing:EASE_OUT, fill:'backwards'}));
 }
 
+/* ---------------- aparência do sistema (portal XDG, via Rust) ---------------- */
+let sys = null; // {colorScheme, accent, highContrast, uiFont, monoFont, documentFont, buttonLayout}
+const cssFamily = f => f && f.family ? `"${f.family.replace(/["\\]/g, '')}"` : null;
+function setVar(name, value) { value ? root.style.setProperty(name, value) : root.style.removeProperty(name); }
+function applySystemAppearance(a) {
+  const wasDark = root.classList.contains('dark');
+  sys = a || null;
+  const run = () => {
+    applyScheme(); applyAccent();
+    setVar('--sys-ui-font', cssFamily(sys && sys.uiFont));
+    setVar('--sys-mono-font', cssFamily(sys && sys.monoFont));
+    setVar('--sys-doc-font', cssFamily(sys && sys.documentFont));
+    renderWindowButtons(sys && sys.buttonLayout);
+    if (!menu.hidden) refreshMenu();
+    relayout();
+  };
+  // o sistema trocou claro/escuro com o app aberto: transição suave (na abertura, aplica direto)
+  const booting = root.classList.contains('booting');
+  if (!booting && wasDark !== wantsDark() && document.startViewTransition && D(1)) document.startViewTransition(run);
+  else run();
+  if (booting) requestAnimationFrame(() => root.classList.remove('booting'));
+}
+const WIN_BUTTONS = {
+  minimize:['Minimizar', '<svg viewBox="0 0 16 16"><rect x="3.5" y="10.5" width="9" height="1.8" rx=".9"/></svg>', () => win.minimize()],
+  maximize:['Maximizar', '<svg viewBox="0 0 16 16"><rect x="3.9" y="3.9" width="8.2" height="8.2" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>', () => win.toggleMaximize()],
+  close:['Fechar', '<svg viewBox="0 0 16 16"><path d="M4.3 3.2 8 6.9l3.7-3.7 1.1 1.1L9.1 8l3.7 3.7-1.1 1.1L8 9.1l-3.7 3.7-1.1-1.1L6.9 8 3.2 4.3z"/></svg>', () => win.close()],
+};
+function renderWindowButtons(layout) { // formato do GNOME: "esquerda:direita", ex. ":minimize,maximize,close"
+  if (!win) return;
+  for (const b of document.querySelectorAll('.win-btn')) b.remove();
+  const [left = '', right = ''] = (layout || ':close').split(':');
+  const kinds = s => s.split(',').map(x => x.trim()).filter(k => WIN_BUTTONS[k]);
+  const make = kind => {
+    const [title, svg, fn] = WIN_BUTTONS[kind], b = document.createElement('button');
+    b.className = `btn icon win-btn win-${kind}`; b.title = title; b.innerHTML = svg;
+    b.addEventListener('click', fn);
+    return b;
+  };
+  const start = document.querySelector('.hb-start'), end = document.querySelector('.hb-end');
+  kinds(left).reverse().forEach(k => start.prepend(make(k)));
+  kinds(right).forEach(k => end.append(make(k)));
+}
+if (TAURI) {
+  TAURI.event.listen('appearance', e => applySystemAppearance(e.payload));
+  TAURI.core.invoke('get_appearance').then(a => applySystemAppearance(a), () => applySystemAppearance(null));
+  setTimeout(() => { if (root.classList.contains('booting')) applySystemAppearance(sys); }, 800); // nunca fica invisível
+}
+
 /* ---------------- layout ---------------- */
 function relayout() {
   place(selBar, state.sel, {snap:true}); place(tint, state.sel, {snap:true}); place(hoverBar, null);
@@ -943,11 +1002,11 @@ document.fonts && document.fonts.ready.then(relayout);
 syncSpeed();
 mqReduce.addEventListener('change', syncSpeed);
 root.dataset.doc = prefs.doc;
-root.style.setProperty('--accent', ACCENTS[prefs.accent] || ACCENTS.blue);
+applyAccent();
 applyScheme();
 const loadSample = () => loadDocument($('sample').textContent.replace(/^\n/, ''), 'PLANO-DE-TESTES.md', 'exemplo embutido');
 if (TAURI) TAURI.core.invoke('initial_file').then(f => f ? loadFile(f) : loadSample(), err => { loadSample(); toast(`Não consegui abrir: ${err}`); });
 else loadSample();
 if (root.classList.contains('standalone')) scroller.focus({preventScroll:true});
-window.__proto = {state, select, openEditor, closeEditor, move};
+window.__proto = {state, select, openEditor, closeEditor, move, applySystemAppearance};
 })();

@@ -1,5 +1,7 @@
 mod appearance;
 mod document;
+#[cfg(target_os = "linux")]
+mod wsl;
 
 use serde::Serialize;
 use std::fs;
@@ -103,6 +105,8 @@ fn tune_webkit(wv: tauri::webview::PlatformWebview) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    wsl::setup(); // antes de o GTK iniciar
     tauri::Builder::default()
         .manage(document::Opened::default())
         .register_asynchronous_uri_scheme_protocol("doc", document::protocol)

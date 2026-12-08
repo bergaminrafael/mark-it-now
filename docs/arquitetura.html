@@ -120,11 +120,12 @@ tr.grp td{padding-top:18px;font-weight:600;color:var(--acc);border-bottom:none}
 <div class="arrow"><i>↑</i><span>eventos: <code>file-changed</code>, <code>appearance</code></span></div>
 </div>
 <div class="layer">
-<div class="lh"><b>Backend · Rust + Tauri 2</b><span><code>src-tauri/src/</code> · ~520 linhas</span></div>
+<div class="lh"><b>Backend · Rust + Tauri 2</b><span><code>src-tauri/src/</code> · ~560 linhas</span></div>
 <div class="mods">
 <div class="mod"><b>lib.rs</b><span>comandos de arquivo, gravação atômica, guarda de navegação</span></div>
 <div class="mod key"><b>document.rs</b><span>raiz do documento, protocolo doc://, links, vigia de disco</span></div>
 <div class="mod"><b>appearance.rs</b><span>portal XDG: tema, cor, fontes, botões</span></div>
+<div class="mod"><b>wsl.rs</b><span>ajustes só para o WSL (cedilha)</span></div>
 </div>
 </div>
 <div class="host">
@@ -208,6 +209,7 @@ tr.grp td{padding-top:18px;font-weight:600;color:var(--acc);border-bottom:none}
 <tr><td><code>lib.rs</code></td><td><code>read_file</code>, <code>initial_file</code> (argumento da linha de comando ou <code>MARK_IT_NOW_FILE</code>), <code>save_file</code>; o plugin <i>nav-guard</i>, que impede a janela de sair do app; ajustes de memória do WebKitGTK (só Linux); registro dos plugins dialog e opener.</td></tr>
 <tr><td><code>document.rs</code></td><td>Estado <code>Opened</code> (arquivo, raiz, vigia); <code>set_current</code>; o protocolo <code>doc://</code>, que só serve imagens de dentro da raiz; <code>resolve_link</code>; o vigia com <code>notify</code>, que emite <code>file-changed</code> uma vez por rajada. Tem 6 testes de segurança.</td></tr>
 <tr><td><code>appearance.rs</code></td><td>Lê o portal XDG pelo D-Bus (<code>ashpd</code>): esquema claro/escuro, cor de destaque, alto contraste, fontes de interface, monoespaçada e de documento, ordem dos botões. A leitura inicial espera no máximo 600 ms; depois segue as mudanças e emite <code>appearance</code>.</td></tr>
+<tr><td><code>wsl.rs</code></td><td>Ajustes que só valem no WSL: com o teclado US Internacional, faz <code>'</code> + <code>c</code> dar ç (módulo <code>cedilla</code> do GTK) se o usuário não escolheu outro método de entrada.</td></tr>
 <tr><td><code>tauri.conf.json</code></td><td>Janela sem moldura (a barra é desenhada pelo app), a CSP, a associação com <code>.md</code> e o pacote <code>.deb</code>.</td></tr>
 </tbody>
 </table></div>
@@ -240,7 +242,7 @@ tr.grp td{padding-top:18px;font-weight:600;color:var(--acc);border-bottom:none}
 <thead><tr><th>Comando</th><th>Para quê</th></tr></thead>
 <tbody>
 <tr><td><code>dev/run.sh npm run tauri dev</code></td><td>Roda o app com recarga ao editar <code>src/</code></td></tr>
-<tr><td><code>dev/check.sh</code></td><td>Todos os testes, como o CI: 20 de JS, 6 de Rust, 11 de interface</td></tr>
+<tr><td><code>dev/check.sh</code></td><td>Todos os testes, como o CI: 20 de JS, 7 de Rust, 11 de interface</td></tr>
 <tr><td><code>dev/check.sh unit</code></td><td>Só os de JS, em menos de 1 s</td></tr>
 <tr><td><code>E2E_ONLY=links dev/e2e/run.sh</code></td><td>Só os testes de interface com "links" no nome</td></tr>
 <tr><td><code>dev/deb.sh</code></td><td>Gera o <code>.deb</code> em <code>dist/</code></td></tr>

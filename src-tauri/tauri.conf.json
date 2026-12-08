@@ -73,6 +73,12 @@
       "deb": {
         "desktopTemplate": "linux/mark-it-now.desktop",
         "section": "text",
+        "depends": [
+          "libc6 (>= 2.39)"
+        ],
+        "recommends": [
+          "fonts-noto-color-emoji"
+        ],
         "files": {
           "/usr/share/icons/hicolor/scalable/apps/mark-it-now.svg": "../assets/icon/mark-it-now.svg",
           "/usr/share/icons/hicolor/symbolic/apps/mark-it-now-symbolic.svg": "../assets/icon/mark-it-now-symbolic.svg"

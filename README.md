@@ -40,8 +40,9 @@ instala uma versão específica. Também dá para baixar o `.deb` da página de 
 (sai em `dist/`).
 
 O pacote instala o binário `mark-it-now`, a entrada `mark-it-now.desktop` (aparece em "Abrir com" para
-arquivos markdown) e os ícones no tema `hicolor`. Depende só de `libwebkit2gtk-4.1-0` e `libgtk-3-0`; é
-compilado no Ubuntu 26.04. Para remover: `sudo apt remove mark-it-now`.
+arquivos markdown) e os ícones no tema `hicolor`. Depende de `libwebkit2gtk-4.1-0`, `libgtk-3-0` e glibc
+2.39 ou mais nova (Ubuntu 24.04 em diante, inclusive no WSL); traz junto a fonte `fonts-noto-color-emoji`,
+que falta em instalações mínimas como a do WSL. Para remover: `sudo apt remove mark-it-now`.
 
 ## Desenvolvimento (tudo dentro de um container; nada é instalado no host)
 

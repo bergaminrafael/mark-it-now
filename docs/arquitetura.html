@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arquitetura do Mark It Now</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: documentação técnica de referência para quem vai mexer no código
+   IDEA a página se comporta como o próprio app: blocos com o seu trecho de markdown (data-l)
+   PICTURE o diagrama das duas camadas (WebView e Rust) com a ponte entre elas, e o mapa linha → bloco
+   COLOUR mar profundo #0a2540 no topo, céu #8fd3ff, branco, rosa sinal #ff5c8a para o que importa
+   TYPE Hanken Grotesk (300 grande nos títulos) + JetBrains Mono para nomes de arquivo
+   LAYOUT faixa escura com título e diagrama em largura total; abaixo seções com texto ao lado da figura; no celular tudo empilha */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1420);--ink:light-dark(#0d1b2a,#e6eef7);--muted:light-dark(#4a5a6b,#9fb1c4);--line:light-dark(#d9e2ec,#22344a);--panel:light-dark(#f3f7fb,#111f30);--sea:#0a2540;--sky:#8fd3ff;--pink:#ff5c8a;--acc:light-dark(#0b6bbf,#8fd3ff);--code:light-dark(#0a2540,#cfe9ff)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 "Hanken Grotesk",system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+code,.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.86em;color:var(--code);overflow-wrap:anywhere}
+h1{font-weight:300;font-size:clamp(34px,5vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px}
+h2{font-weight:500;font-size:clamp(24px,3vw,30px);line-height:1.15;letter-spacing:-.01em;margin:0 0 12px}
+h3{font-weight:600;font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.hero{background:var(--sea);color:#fff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + clamp(28px,4vw,56px))}
+.hero code{color:var(--sky)}
+.lede{font-size:18px;color:#c9dcef;max-width:70ch}
+.lede b{color:#fff;font-weight:600}
+/* diagrama das camadas */
+.arch{display:grid;gap:10px;margin-top:28px}
+.layer{border:1px solid #2a4a6e;border-radius:10px;padding:14px;background:#0e2f52}
+.layer>.lh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;margin-bottom:10px}
+.layer>.lh b{font-size:17px}
+.layer>.lh span{color:#a9c3dd;font-size:14px}
+.mods{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.mod{background:#123a63;border-radius:7px;padding:8px 10px;font-size:14px;line-height:1.35}
+.mod b{display:block;font-weight:600;color:#fff}
+.mod span{color:#a9c3dd}
+.mod.key{background:var(--pink);color:#fff}
+.mod.key span{color:#ffe3ea}
+.bridge{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;padding:4px 6px}
+.arrow{display:flex;gap:10px;align-items:center;font-size:14px;color:#d7e7f6}
+.arrow i{font-style:normal;color:var(--sky);font-size:20px;line-height:1;flex:none;width:22px;text-align:center}
+.host{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.host div{border:1px dashed #3d6288;border-radius:7px;padding:8px 10px;font-size:14px;color:#c9dcef}
+/* corpo */
+.toc{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:15px;margin-top:22px}
+.toc a{color:var(--sky);text-decoration:none}
+.toc a:hover{text-decoration:underline}
+section+section{border-top:1px solid var(--line)}
+.two{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.two{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+ol.steps{margin:0;padding-left:22px}
+ol.steps li{margin-bottom:8px}
+/* mapa linha → bloco */
+.map{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;font-size:14px}
+.src{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px;line-height:1.75;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 0;overflow-x:auto}
+.src div{display:flex;gap:10px;padding:0 10px;white-space:pre}
+.src div span:first-child{color:var(--muted);width:1.4em;text-align:right;flex:none}
+.src .hot{background:color-mix(in srgb,var(--pink) 16%,transparent);box-shadow:inset 3px 0 var(--pink)}
+.out{display:grid;gap:6px;align-content:start}
+.blk{border:1px solid var(--line);border-radius:7px;padding:6px 10px;background:var(--bg);display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.blk.hot{border-color:var(--pink);box-shadow:0 0 0 2px color-mix(in srgb,var(--pink) 35%,transparent)}
+.blk small{font-family:"JetBrains Mono",monospace;color:var(--muted);font-size:12px;white-space:nowrap}
+.blk .h{font-weight:700;font-size:16px}
+.cap{font-size:14px;color:var(--muted);margin-top:10px}
+/* tabelas */
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;font-size:14px;color:var(--muted)}
+td:first-child{white-space:nowrap}
+td.n{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+tr.grp td{padding-top:18px;font-weight:600;color:var(--acc);border-bottom:none}
+/* fluxos */
+.flows{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.flow ol{margin:0;padding-left:20px;font-size:15px}
+.flow li{margin-bottom:5px}
+/* segurança */
+.rings{display:grid;gap:6px}
+.ring{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:10px;align-items:center;border-radius:8px;padding:10px 12px;color:#fff}
+.ring b{font-size:22px;font-weight:300;text-align:center}
+.ring p{margin:0;font-size:15px}
+.ring p span{color:#dbeafe}
+/* onde mexer */
+.where td:first-child{white-space:normal;width:40%}
+@media(max-width:600px){table{font-size:14px}th,td{padding:7px 8px 7px 0}.map{grid-template-columns:minmax(0,1fr)}.where td:first-child{width:auto}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{border:none;padding:2px 0;white-space:normal}}
+</style>
+</head>
+<body>
+
+<header class="band hero">
+<div class="wrap">
+<h1>Arquitetura do Mark It Now</h1>
+<p class="lede">Leitor de markdown para Linux com edição por bloco. <b>O frontend (HTML, CSS e JS puro) faz quase tudo</b>; o Rust só faz o que a página não pode fazer sozinha: ler e gravar arquivos, servir imagens locais com segurança, vigiar o disco e ler a aparência do sistema.</p>
+
+<div class="arch" aria-label="Diagrama das camadas">
+<div class="layer">
+<div class="lh"><b>Janela · WebKitGTK</b><span><code>src/</code> · módulos ES sem etapa de build · ~2.100 linhas</span></div>
+<div class="mods">
+<div class="mod"><b>main.js</b><span>entrada: liga tudo</span></div>
+<div class="mod key"><b>markdown</b><span>markdown-it + mapa de linhas</span></div>
+<div class="mod"><b>blocks · selection</b><span>árvore, seleção, setas</span></div>
+<div class="mod"><b>render</b><span>diff por bloco, desfazer</span></div>
+<div class="mod key"><b>editor</b><span>mini editor CodeMirror</span></div>
+<div class="mod"><b>find</b><span>localizar e substituir</span></div>
+<div class="mod"><b>files · links</b><span>abrir, salvar, disco, links</span></div>
+<div class="mod"><b>theme · menu · ui</b><span>aparência, diálogos</span></div>
+<div class="mod"><b>input · layout</b><span>teclado, mouse, redimensionar</span></div>
+<div class="mod"><b>text · mdline</b><span>funções puras, testadas</span></div>
+</div>
+</div>
+<div class="bridge">
+<div class="arrow"><i>↓</i><span><code>invoke</code>: read_file, save_file, initial_file, resolve_link, get_appearance</span></div>
+<div class="arrow"><i>↓</i><span><code>&lt;img src="doc://…"&gt;</code>: imagens relativas do documento</span></div>
+<div class="arrow"><i>↑</i><span>eventos: <code>file-changed</code>, <code>appearance</code></span></div>
+</div>
+<div class="layer">
+<div class="lh"><b>Backend · Rust + Tauri 2</b><span><code>src-tauri/src/</code> · ~520 linhas</span></div>
+<div class="mods">
+<div class="mod"><b>lib.rs</b><span>comandos de arquivo, gravação atômica, guarda de navegação</span></div>
+<div class="mod key"><b>document.rs</b><span>raiz do documento, protocolo doc://, links, vigia de disco</span></div>
+<div class="mod"><b>appearance.rs</b><span>portal XDG: tema, cor, fontes, botões</span></div>
+</div>
+</div>
+<div class="host">
+<div>Disco: o <code>.md</code> e as imagens</div>
+<div>Repositório git (define a raiz)</div>
+<div>D-Bus · <code>org.freedesktop.portal.Settings</code></div>
+<div>Navegador e gerenciador de arquivos (plugin opener)</div>
+</div>
+</div>
+
+<nav class="toc">
+<a href="#nucleo">A ideia central</a><a href="#frontend">Frontend</a><a href="#fluxos">Fluxos</a><a href="#backend">Backend</a><a href="#seguranca">Segurança</a><a href="#onde">Onde mexer</a><a href="#ferramentas">Ferramentas e CI</a>
+</nav>
+</div>
+</header>
+
+<main>
+<section class="band" id="nucleo"><div class="wrap two">
+<div>
+<h2>O texto markdown é a fonte da verdade, nunca o HTML</h2>
+<p>O app guarda o documento como texto em <code>state.src</code>. O markdown-it marca cada bloco renderizado com <code>data-l="início:fim"</code>: as linhas do markdown de onde ele veio. É isso que permite editar por bloco.</p>
+<ol class="steps">
+<li><b>Selecionar:</b> o bloco no DOM sabe as suas linhas pelo <code>data-l</code>.</li>
+<li><b>Enter:</b> <code>editor.js</code> recorta essas linhas do texto e abre o CodeMirror por cima do bloco.</li>
+<li><b>Esc:</b> o trecho editado volta para dentro do texto e entra na pilha de desfazer.</li>
+<li><b>Renderizar de novo:</b> <code>render.js</code> renderiza o texto inteiro, compara com os blocos atuais e troca só os que mudaram, com animação.</li>
+</ol>
+<p>Busca, substituição, desfazer e salvar também operam sobre o texto. O HTML é sempre descartável.</p>
+</div>
+<div class="panel">
+<div class="map">
+<div class="src" aria-label="Markdown com números de linha">
+<div><span>0</span><span># Plano</span></div>
+<div><span>1</span><span></span></div>
+<div><span>2</span><span>Texto do parágrafo</span></div>
+<div><span>3</span><span>em duas linhas.</span></div>
+<div><span>4</span><span></span></div>
+<div class="hot"><span>5</span><span>- [ ] Revisar</span></div>
+<div class="hot"><span>6</span><span>- [x] Publicar</span></div>
+<div><span>7</span><span></span></div>
+<div><span>8</span><span>```sh</span></div>
+<div><span>9</span><span>dev/check.sh</span></div>
+<div><span>10</span><span>```</span></div>
+</div>
+<div class="out" aria-label="Blocos renderizados">
+<div class="blk"><span class="h">Plano</span><small>0:1</small></div>
+<div class="blk"><span>Texto do parágrafo em duas linhas.</span><small>2:4</small></div>
+<div class="blk hot"><span>☐ Revisar<br>☑ Publicar</span><small>5:7</small></div>
+<div class="blk"><code>dev/check.sh</code><small>8:11</small></div>
+</div>
+</div>
+<p class="cap">Cada bloco carrega o intervalo de linhas de onde veio (fim exclusivo). Editar a lista mexe só nas linhas 5 e 6.</p>
+</div>
+</div></section>
+
+<section class="band" id="frontend"><div class="wrap">
+<h2>Frontend: 18 módulos, um assunto por arquivo</h2>
+<p>Sem bundler: o <code>index.html</code> carrega <code>main.js</code> como módulo ES e o navegador resolve os <code>import</code>. Alguns módulos se importam em círculo; isso funciona porque eles só se usam dentro de funções, nunca no nível de cima do arquivo. Mantenha essa regra ao criar módulos.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Módulo</th><th>Responsabilidade</th><th class="n">Linhas</th></tr></thead>
+<tbody id="modrows"></tbody>
+</table></div>
+<p class="cap">Bibliotecas em <code>src/vendor/</code>, copiadas pelo <code>npm install</code>. O CodeMirror é empacotado com esbuild a partir de <code>lib/codemirror-entry.js</code>; ele e o highlight.js só carregam quando são usados.</p>
+</div></section>
+
+<section class="band" id="fluxos"><div class="wrap">
+<h2>Os fluxos principais, passo a passo</h2>
+<div class="flows" id="flows"></div>
+</div></section>
+
+<section class="band" id="backend"><div class="wrap two">
+<div>
+<h2>Backend: só o que a página não pode fazer</h2>
+<p>O Rust não conhece markdown. Ele guarda qual arquivo está aberto e a sua <b>raiz</b>: o repositório git que contém o arquivo ou, fora de um repositório, a pasta do próprio arquivo. Imagens com <code>../</code> e <code>/</code> resolvem a partir dela, como no GitHub.</p>
+<p>A gravação é atômica: escreve num temporário na mesma pasta, faz fsync e renomeia por cima. Uma queda no meio nunca deixa o arquivo pela metade.</p>
+<p>O vigia observa a <i>pasta</i>, não o arquivo, porque outros editores também gravam trocando o arquivo inteiro.</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Arquivo</th><th>O que tem</th></tr></thead>
+<tbody>
+<tr><td><code>lib.rs</code></td><td><code>read_file</code>, <code>initial_file</code> (argumento da linha de comando ou <code>MARK_IT_NOW_FILE</code>), <code>save_file</code>; o plugin <i>nav-guard</i>, que impede a janela de sair do app; ajustes de memória do WebKitGTK (só Linux); registro dos plugins dialog e opener.</td></tr>
+<tr><td><code>document.rs</code></td><td>Estado <code>Opened</code> (arquivo, raiz, vigia); <code>set_current</code>; o protocolo <code>doc://</code>, que só serve imagens de dentro da raiz; <code>resolve_link</code>; o vigia com <code>notify</code>, que emite <code>file-changed</code> uma vez por rajada. Tem 6 testes de segurança.</td></tr>
+<tr><td><code>appearance.rs</code></td><td>Lê o portal XDG pelo D-Bus (<code>ashpd</code>): esquema claro/escuro, cor de destaque, alto contraste, fontes de interface, monoespaçada e de documento, ordem dos botões. A leitura inicial espera no máximo 600 ms; depois segue as mudanças e emite <code>appearance</code>.</td></tr>
+<tr><td><code>tauri.conf.json</code></td><td>Janela sem moldura (a barra é desenhada pelo app), a CSP, a associação com <code>.md</code> e o pacote <code>.deb</code>.</td></tr>
+</tbody>
+</table></div>
+</div></section>
+
+<section class="band" id="seguranca"><div class="wrap two">
+<div>
+<h2>Abrir um <code>.md</code> qualquer não executa nada</h2>
+<p>Um documento pode vir de qualquer lugar, então a proteção é em camadas: se uma falhar, a próxima segura. Qualquer mudança que mexa em HTML embutido, links ou no <code>doc://</code> deve preservar as cinco.</p>
+<p>Os testes de <code>document.rs</code> cobrem a camada 4: escapar por <code>../</code>, caminho absoluto, link simbólico ou <code>%2F</code> codificado.</p>
+</div>
+<div class="rings" id="rings"></div>
+</div></section>
+
+<section class="band" id="onde"><div class="wrap">
+<h2>Onde mexer para cada tipo de mudança</h2>
+<div class="scroll"><table class="where stack">
+<thead><tr><th>Quero…</th><th>Comece por</th></tr></thead>
+<tbody id="where"></tbody>
+</table></div>
+</div></section>
+
+<section class="band" id="ferramentas"><div class="wrap two">
+<div>
+<h2>Tudo roda em container; o CI usa o mesmo</h2>
+<p>Nada é instalado no host. <code>dev/run.sh</code> monta só a pasta do projeto, o socket Wayland, a GPU e as fontes, e passa o D-Bus por um <code>xdg-dbus-proxy</code> que só deixa ler as configurações do portal.</p>
+<p>No GitHub, <code>ci.yml</code> constrói a mesma imagem e roda <code>dev/check.sh</code> a cada push. Uma tag <code>vX.Y.Z</code> dispara <code>release.yml</code>, que testa, gera o <code>.deb</code> e publica a release com o <code>SHA256SUMS</code> que o <code>install.sh</code> confere.</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Comando</th><th>Para quê</th></tr></thead>
+<tbody>
+<tr><td><code>dev/run.sh npm run tauri dev</code></td><td>Roda o app com recarga ao editar <code>src/</code></td></tr>
+<tr><td><code>dev/check.sh</code></td><td>Todos os testes, como o CI: 20 de JS, 6 de Rust, 11 de interface</td></tr>
+<tr><td><code>dev/check.sh unit</code></td><td>Só os de JS, em menos de 1 s</td></tr>
+<tr><td><code>E2E_ONLY=links dev/e2e/run.sh</code></td><td>Só os testes de interface com "links" no nome</td></tr>
+<tr><td><code>dev/deb.sh</code></td><td>Gera o <code>.deb</code> em <code>dist/</code></td></tr>
+<tr><td><code>dev/versao.sh 1.0.0</code></td><td>Troca a versão nos três arquivos, faz commit e tag; depois <code>git push --follow-tags</code></td></tr>
+<tr><td><code>dev/mem.sh</code></td><td>Mede a memória (PSS) do app</td></tr>
+</tbody>
+</table></div>
+</div></section>
+</main>
+
+<script>
+{
+const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+
+const mods = [
+  ['Base', [
+    ['dom.js', 'Referências aos elementos, o objeto `TAURI` e a janela; marca a raiz com as classes do ambiente.', 14],
+    ['prefs.js', 'Preferências salvas (cor, tema do documento), curvas e velocidade das animações, `prefers-reduced-motion`.', 22],
+    ['state.js', 'Estado compartilhado: `src` (texto atual), `saved` (o que está no disco), seleção, editor aberto, pilhas de desfazer; e o estado da busca.', 7],
+  ]],
+  ['Funções puras (com testes de unidade)', [
+    ['text.js', 'Escape, slugs de âncora, montar a regex da busca (texto, palavra inteira com acentos, regex), conversão linha ↔ posição, substituição com `$1` e `$<nome>`.', 65],
+    ['mdline.js', 'Realce de sintaxe das linhas de markdown mostradas em volta do mini editor.', 42],
+  ]],
+  ['Documento', [
+    ['markdown.js', 'Configura o markdown-it: `data-l` em cada bloco, listas de tarefas, âncoras, imagens relativas reescritas para `doc://`, HTML embutido passado pelo DOMPurify.', 87],
+    ['blocks.js', 'Árvore de blocos selecionáveis (lista → item, tabela → linha), assinatura para o diff, geometria e rolagem.', 88],
+    ['selection.js', 'Selecionar, navegar com as setas entre irmãos, entrar e sair de blocos aninhados.', 66],
+    ['render.js', 'Aplicar um texto novo: diff por bloco, animação FLIP só nos que mudaram, desfazer/refazer; carrega o highlight.js sob demanda.', 112],
+    ['editor.js', 'O mini editor: carrega o CodeMirror na primeira vez, abre sobre o bloco, devolve o trecho no Esc ou descarta.', 238],
+    ['find.js', 'Localizar e substituir sobre o texto; desenha os realces no texto formatado e a régua de ocorrências.', 450],
+  ]],
+  ['Arquivos e links', [
+    ['files.js', 'Abrir, salvar, salvar como; indicador de não salvo; pergunta antes de perder alterações; arquivo mudou no disco; arrastar e soltar.', 151],
+    ['links.js', '`#âncora`, outro `.md` com histórico (Alt+←), URLs no navegador, outros arquivos mostrados na pasta.', 55],
+  ]],
+  ['Interface', [
+    ['theme.js', 'Aplica a aparência do sistema: claro/escuro, cor de destaque, fontes, botões da janela na ordem do GNOME.', 102],
+    ['menu.js', 'O menu principal.', 78],
+    ['ui.js', 'Toasts, OSD de atalhos, diálogos (com o estado de fechamento) e o diálogo de salvar.', 104],
+    ['input.js', 'Todo o teclado e o mouse num lugar só: atalhos, cliques, marcar tarefas.', 123],
+    ['layout.js', 'Reposiciona editor e realces quando a janela muda de tamanho.', 15],
+  ]],
+];
+document.getElementById('modrows').innerHTML = mods.map(([g, rows]) =>
+  `<tr class="grp"><td colspan="3">${esc(g)}</td></tr>` +
+  rows.map(([f, d, n]) => `<tr><td data-l="Módulo"><code>${esc(f)}</code></td><td data-l="Função">${fmt(d)}</td><td class="n" data-l="Linhas">${n}</td></tr>`).join('')
+).join('');
+
+const flows = [
+  ['Abrir um arquivo', ['`main.js` chama `initial_file`, ou o usuário usa Ctrl+O / arrasta um arquivo (`files.js`).', '`read_file` (Rust) canoniza o caminho, lê o texto e chama `set_current`: define a raiz e liga o vigia.', '`loadDocument` guarda `src` e `saved`, renderiza e atualiza título e caminho.']],
+  ['Editar um bloco', ['`input.js` recebe o Enter e chama `openEditor` com o bloco selecionado.', '`editor.js` recorta as linhas do `data-l` e abre o CodeMirror por cima, com as linhas vizinhas realçadas por `mdline.js`.', 'No Esc, o trecho volta ao texto; `render.js` empilha o desfazer e aplica com diff.', '`files.js` acende o indicador de não salvo.']],
+  ['Salvar', ['Ctrl+S chama `save` em `files.js`; sem caminho, abre o diálogo de salvar.', '`save_file` grava de forma atômica e passa a vigiar o arquivo novo.', '`saved` recebe o texto gravado e o indicador apaga.']],
+  ['Arquivo mudou no disco', ['O vigia do Rust vê a mudança na pasta e emite `file-changed` com o conteúdo novo.', 'Sem alterações locais, `files.js` recarrega sozinho.', 'Com alterações, avisa e só recarrega se o usuário pedir; Ctrl+Z volta à versão dele.']],
+  ['Buscar e substituir', ['Ctrl+F / Ctrl+H abrem a barra; `text.js` monta a regex.', '`find.js` procura no texto e localiza cada ocorrência no bloco correspondente.', 'Substituir altera o texto e reaplica, como uma edição comum.']],
+  ['Aparência do sistema', ['`appearance.rs` lê o portal na partida e segue as mudanças.', '`theme.js` pede `get_appearance` e escuta `appearance`.', 'Aplica tema, cor, fontes e a ordem dos botões da janela.']],
+];
+document.getElementById('flows').innerHTML = flows.map(([t, s]) =>
+  `<div class="panel flow"><h3>${esc(t)}</h3><ol>${s.map(x => `<li>${fmt(x)}</li>`).join('')}</ol></div>`).join('');
+
+const rings = [
+  ['CSP', 'Nenhum script de fora; só `self`. Fica em `tauri.conf.json`.', '#0a2540'],
+  ['DOMPurify', 'Limpa o HTML embutido no markdown (`markdown.js`).', '#103a63'],
+  ['Guarda de navegação', 'A janela nunca sai do app; links passam pelo frontend (`lib.rs`).', '#17507f'],
+  ['doc://', 'Só imagens, só de dentro da raiz (`document.rs`, com testes).', '#c2185b'],
+  ['Arquivos locais', 'Links para outros arquivos são mostrados na pasta, nunca executados (`links.js`).', '#e04577'],
+];
+document.getElementById('rings').innerHTML = rings.map(([t, d, c], i) =>
+  `<div class="ring" style="background:${c}"><b>${i + 1}</b><p><strong>${esc(t)}</strong> <span>${fmt(d)}</span></p></div>`).join('');
+
+const where = [
+  ['Adicionar ou mudar um atalho de teclado', '`input.js`; se aparece na dica de atalhos, também `ui.js` (`updateHints`).'],
+  ['Mudar como algum elemento de markdown é renderizado', '`markdown.js`; o bloco precisa continuar com `data-l` correto (há testes em `dev/unit/markdown.test.js`).'],
+  ['Tornar um novo tipo de bloco selecionável ou navegável', '`blocks.js` (`isSelectable`, `childrenOf`) e `selection.js`.'],
+  ['Mudar o mini editor', '`editor.js`; extensões do CodeMirror em `lib/codemirror-entry.js` e depois `npm run vendor`.'],
+  ['Mexer na busca ou na substituição', 'Lógica pura em `text.js` (com testes), interface e realces em `find.js`.'],
+  ['Algo que precisa do sistema (arquivo, processo, D-Bus)', 'Um `#[tauri::command]` em `lib.rs` ou `document.rs`, registrado em `generate_handler!`; chamado com `TAURI.core.invoke`.'],
+  ['Servir outro tipo de arquivo local na página', '`IMAGE_TYPES` em `document.rs` e a CSP em `tauri.conf.json`. Acrescente um teste em `document.rs`.'],
+  ['Cores, espaçamentos, tipografia', '`src/styles.css` (tokens no topo); cor de destaque e tema em `theme.js` e `prefs.js`.'],
+  ['Um novo diálogo ou aviso', '`ui.js` (`openDialog`, `toast`); use `dialogOpen()` para o teclado ignorar a animação de fechamento.'],
+  ['Testar um fluxo de ponta a ponta', '`dev/e2e/fumaca.mjs`, fixtures em `dev/e2e/fixtures/`; o app expõe `window.__proto` para os testes.'],
+];
+document.getElementById('where').innerHTML = where.map(([a, b]) =>
+  `<tr><td data-l="Quero">${esc(a)}</td><td data-l="Comece por">${fmt(b)}</td></tr>`).join('');
+}
+</script>
+</body>
+</html>
